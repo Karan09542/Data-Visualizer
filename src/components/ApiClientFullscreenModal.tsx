@@ -44,6 +44,7 @@ import { getMatchingHeaderKeys, getMatchingHeaderValues } from '../constants/htt
 import { AI_PROVIDER_PRESETS } from '../constants/aiProviderPresets';
 import { ExtractPathPicker } from './ExtractPathPicker';
 import { ImportCurlModal } from './ImportCurlModal';
+import { ChainedVariablesSection } from './ChainedVariablesSection';
 import type { FreeApiPreset } from '../constants/freeApis';
 import {
   Activity,
@@ -2279,38 +2280,7 @@ export function ApiClientFullscreenModal({
             )}
 
             {/* Upstream Chained Node Variables */}
-            {availableNodeVars.length > 0 && (
-              <div className="mt-2 flex flex-col gap-2 rounded-xl border border-cyan-500/25 bg-cyan-500/5 p-3">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-700 dark:text-cyan-300">
-                  <Link2 size={14} />
-                  <span>Available Chained Upstream Variables ({availableNodeVars.length})</span>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-48 overflow-y-auto custom-scrollbar">
-                  {availableNodeVars.map((nv) => {
-                    const token = `{{${nv.token}}}`;
-                    return (
-                      <button
-                        key={nv.token}
-                        type="button"
-                        onClick={async () => {
-                          await navigator.clipboard.writeText(token);
-                          showToastBanner(`Copied ${token} to clipboard`);
-                        }}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-cyan-500/20 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-left hover:border-cyan-500/50 transition-colors cursor-pointer"
-                        title={`Click to copy ${token}`}
-                      >
-                        <span className="font-mono text-[11px] font-semibold text-slate-800 dark:text-slate-100 truncate">
-                          {token}
-                        </span>
-                        <span className="font-mono text-[10px] text-slate-400 truncate max-w-[110px]">
-                          = {nv.preview}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+            <ChainedVariablesSection variables={availableNodeVars} />
           </div>
         )}
 
