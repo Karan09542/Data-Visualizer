@@ -41,6 +41,9 @@ import { PrettierIcon } from './InlineApiEditor';
 import { ExploreCompassIcon } from './icons';
 import { describeResponse, formatBytes, LINES_PER_PAGE, looksLikeMarkdown } from './ApiResponseNodeRenderer';
 import { getMatchingHeaderKeys, getMatchingHeaderValues } from '../constants/httpHeaders';
+import { AI_PROVIDER_PRESETS } from '../constants/aiProviderPresets';
+import { ExtractPathPicker } from './ExtractPathPicker';
+import { ImportCurlModal } from './ImportCurlModal';
 import type { FreeApiPreset } from '../constants/freeApis';
 import {
   Activity,
@@ -188,97 +191,6 @@ const RESPONSE_VIEWS = [
   { value: 'nodes', label: 'Child Nodes', hint: 'Expand payload into graph nodes' },
   { value: 'file', label: 'File Card', hint: 'Attach as single formatted file node' },
 ] as const;
-
-interface AiProviderPreset {
-  id: string;
-  label: string;
-  description: string;
-  url: string;
-  hostHint: string;
-  method: string;
-  extractPath: string;
-  responseFormat: 'auto' | 'json' | 'markdown' | 'text';
-  streamEnabled?: boolean;
-  headers?: Array<{ key: string; value: string }>;
-  body: Record<string, any>;
-}
-
-const AI_PROVIDER_PRESETS: AiProviderPreset[] = [
-  {
-    id: 'ollama',
-    label: 'Ollama (Local)',
-    description: 'Local chat API · extracts message.content',
-    url: 'http://localhost:11434/api/chat',
-    hostHint: 'localhost:11434',
-    method: 'POST',
-    extractPath: 'message.content',
-    responseFormat: 'markdown',
-    streamEnabled: false,
-    headers: [{ key: 'Content-Type', value: 'application/json' }],
-    body: {
-      model: 'gemma4:e2b',
-      messages: [{ role: 'user', content: 'Why is the sky blue?' }],
-      stream: false,
-    },
-  },
-  {
-    id: 'openai',
-    label: 'OpenAI',
-    description: 'Chat Completions · extracts choices[0].message.content',
-    url: 'https://api.openai.com/v1/chat/completions',
-    hostHint: 'api.openai.com',
-    method: 'POST',
-    extractPath: 'choices[0].message.content',
-    responseFormat: 'markdown',
-    streamEnabled: false,
-    headers: [
-      { key: 'Content-Type', value: 'application/json' },
-      { key: 'Authorization', value: 'Bearer {{OPENAI_API_KEY}}' },
-    ],
-    body: {
-      model: 'gpt-4o-mini',
-      messages: [{ role: 'user', content: 'Why is the sky blue?' }],
-      stream: false,
-    },
-  },
-  {
-    id: 'anthropic',
-    label: 'Anthropic Claude',
-    description: 'Messages API · extracts content[0].text',
-    url: 'https://api.anthropic.com/v1/messages',
-    hostHint: 'api.anthropic.com',
-    method: 'POST',
-    extractPath: 'content[0].text',
-    responseFormat: 'markdown',
-    headers: [
-      { key: 'Content-Type', value: 'application/json' },
-      { key: 'x-api-key', value: '{{ANTHROPIC_API_KEY}}' },
-      { key: 'anthropic-version', value: '2023-06-01' },
-    ],
-    body: {
-      model: 'claude-3-5-sonnet-latest',
-      max_tokens: 1024,
-      messages: [{ role: 'user', content: 'Why is the sky blue?' }],
-    },
-  },
-  {
-    id: 'gemini',
-    label: 'Google Gemini',
-    description: 'GenerateContent · extracts candidates[0].content.parts[0].text',
-    url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
-    hostHint: 'generativelanguage.googleapis.com',
-    method: 'POST',
-    extractPath: 'candidates[0].content.parts[0].text',
-    responseFormat: 'markdown',
-    headers: [
-      { key: 'Content-Type', value: 'application/json' },
-      { key: 'x-goog-api-key', value: '{{GEMINI_API_KEY}}' },
-    ],
-    body: {
-      contents: [{ parts: [{ text: 'Why is the sky blue?' }] }],
-    },
-  },
-];
 
 const getStatusBadgeStyle = (status?: number) => {
   if (!status) return 'bg-slate-500/10 text-slate-600 dark:text-slate-400 border-slate-300/60 dark:border-slate-700';
@@ -1139,6 +1051,17 @@ export function ApiClientFullscreenModal({
     if (!meta?.headers) return [];
     return Object.entries(meta.headers);
   }, [meta?.headers]);
+
+  const canShowJson = useMemo(() => {
+    if (respInfo?.kind === 'json') return true;
+    if (!respInfo?.text) return false;
+    try {
+      const parsed = JSON.parse(respInfo.text);
+      return typeof parsed === 'object' && parsed !== null;
+    } catch {
+      return false;
+    }
+  }, [respInfo?.kind, respInfo?.text]);
 
   const canRenderRespMarkdown =
     respInfo?.kind === 'markdown' ||
@@ -2430,47 +2353,13 @@ export function ApiClientFullscreenModal({
             </div>
 
             {/* Key Extraction */}
-            <div className="flex flex-col gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/30 p-3.5">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  Extract JSONPath / Key
-                </label>
-                {extractPath && (
-                  <button
-                    type="button"
-                    onClick={() => setExtractPath('')}
-                    className="text-[11px] font-medium text-rose-500 hover:underline cursor-pointer"
-                  >
-                    Clear
-                  </button>
-                )}
-              </div>
-              <input
-                type="text"
-                value={extractPath}
-                onChange={(e) => setExtractPath(e.target.value)}
-                placeholder="e.g. message.content or choices[0].message.content or data.items"
-                className="h-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 font-mono text-xs outline-none focus:border-blue-500"
-              />
-              {detectedCandidates.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {detectedCandidates.map((c) => (
-                    <button
-                      key={c.path}
-                      type="button"
-                      onClick={() => setExtractPath(c.path)}
-                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-mono cursor-pointer transition-colors ${
-                        extractPath === c.path
-                          ? 'border-indigo-500 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 font-bold'
-                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      <span>{c.path}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+            <ExtractPathPicker
+              extractPath={extractPath}
+              onChange={setExtractPath}
+              candidates={detectedCandidates}
+              liveExtractedValue={extractedValue}
+              hasResponseData={hasData}
+            />
 
             {/* Streaming & Response Format */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -3089,9 +2978,9 @@ export function ApiClientFullscreenModal({
                         {(typeof responseData?._combinedMessage === 'string' ? responseData._combinedMessage : shownText) || ''}
                       </ReactMarkdown>
                     </div>
-                  ) : respInfo.kind === 'json' ? (
+                  ) : canShowJson ? (
                     <div>
-                      <Highlight theme={isDark ? themes.vsDark : themes.github} code={activeText || ''} language="json">
+                      <Highlight theme={isDark ? themes.vsDark : themes.github} code={shownText || ''} language="json">
                         {({ tokens, getLineProps, getTokenProps }) => (
                           <pre className={`py-2 font-mono text-xs leading-[1.6] ${respWrap ? 'w-full' : 'min-w-max'}`}>
                             {tokens.map((line, idx) => {
@@ -3586,117 +3475,21 @@ export function ApiClientFullscreenModal({
         onSelect={handleSelectFreeApi}
       />
 
-      {/* Import cURL Sub-Modal */}
-      {showCurlModal && (
-        <div
-          className="fixed inset-0 z-[10005] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/75 backdrop-blur-sm animate-in fade-in duration-150"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) {
-              setShowCurlModal(false);
-              setCurlError(null);
-            }
-          }}
-        >
-          <div
-            role="dialog"
-            aria-label="Import cURL Command"
-            className="flex flex-col w-full sm:max-w-xl max-h-[90dvh] rounded-t-2xl sm:rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0b1120] shadow-2xl overflow-hidden"
-          >
-            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50">
-              <div className="flex items-center gap-2">
-                <Terminal size={16} className="text-blue-500" />
-                <span className="text-sm font-bold">Import cURL Command</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowCurlModal(false);
-                  setCurlError(null);
-                }}
-                className="h-7 w-7 flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer"
-              >
-                <X size={16} />
-              </button>
-            </div>
-            <div className="p-4 flex flex-col gap-3 overflow-y-auto">
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden bg-slate-50 dark:bg-[#070b14]">
-                <div className="flex items-center justify-between px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-900/70">
-                  <span className="font-mono text-[11px] font-semibold text-slate-500">bash · cURL</span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          const txt = await navigator.clipboard.readText();
-                          if (txt) setCurlInput(txt);
-                        } catch { }
-                      }}
-                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-[11px] font-medium cursor-pointer"
-                    >
-                      <ClipboardPaste size={11} className="text-blue-500" /> Paste
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setCurlInput(
-                          `curl -X POST 'https://httpbin.org/post' \\\n  -H 'Content-Type: application/json' \\\n  -d '{"hello":"world"}'`
-                        )
-                      }
-                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-[11px] font-medium cursor-pointer"
-                    >
-                      <Code size={11} className="text-amber-500" /> Sample
-                    </button>
-                  </div>
-                </div>
-                <textarea
-                  autoFocus
-                  rows={6}
-                  value={curlInput}
-                  onChange={(e) => {
-                    setCurlInput(e.target.value);
-                    if (curlError) setCurlError(null);
-                  }}
-                  placeholder="Paste curl -X POST 'https://...' here"
-                  spellCheck={false}
-                  className="w-full resize-none bg-transparent p-3 font-mono text-xs outline-none select-text"
-                />
-              </div>
-              {curlError && (
-                <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-500 font-mono">
-                  {curlError}
-                </div>
-              )}
-              {liveCurlPreview?.valid && (
-                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 p-2 text-xs">
-                  <Check size={13} className="text-emerald-500" />
-                  <span className="font-mono font-bold text-blue-500">{liveCurlPreview.method}</span>
-                  <span className="font-mono truncate max-w-[260px]">{liveCurlPreview.url}</span>
-                </div>
-              )}
-            </div>
-            <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowCurlModal(false);
-                  setCurlError(null);
-                }}
-                className="h-8 rounded-lg px-3 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={!curlInput.trim()}
-                onClick={() => handleImportCurlText(curlInput)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-40 cursor-pointer"
-              >
-                <ArrowRight size={13} /> Parse & Fill
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Import cURL Modal */}
+      <ImportCurlModal
+        isOpen={showCurlModal}
+        curlText={curlInput}
+        onChangeText={setCurlInput}
+        curlError={curlError}
+        onClearError={() => setCurlError(null)}
+        livePreview={liveCurlPreview}
+        onImport={handleImportCurlText}
+        onClose={() => {
+          setShowCurlModal(false);
+          setCurlError(null);
+        }}
+        zIndexClass="z-[10005]"
+      />
 
       {/* Insert Base64 Image Modal */}
       <JsonImageBase64Modal

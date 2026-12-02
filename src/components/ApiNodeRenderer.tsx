@@ -17,6 +17,7 @@ import CustomSelect from './CustomSelect';
 import { PrettierIcon } from './InlineApiEditor';
 import { FreeApiModal } from './FreeApiModal';
 import { ApiClientFullscreenModal, type ApiClientConfig } from './ApiClientFullscreenModal';
+import { ExtractPathPopover } from './ExtractPathPicker';
 import { useModalBackHandler } from '../utils/modalBackHandler';
 import { ExploreCompassIcon } from './icons';
 import type { FreeApiPreset } from '../constants/freeApis';
@@ -464,10 +465,12 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
   const canFetch = normalizedUrl.length > 0;
   const errorRequestUrl = error?.requestInfo.url;
 
+  const [extractMenuAnchor, setExtractMenuAnchor] = useState<DOMRect | null>(null);
+
   const detectedCandidates = useMemo(() => {
-    if (!hasData || config.extractPath) return [];
+    if (!hasData) return [];
     return detectCandidatePaths(apiNodeResponses[path]);
-  }, [hasData, config.extractPath, apiNodeResponses, path]);
+  }, [hasData, apiNodeResponses, path]);
 
   const topCandidate = detectedCandidates.length > 0 ? detectedCandidates[0] : null;
 
@@ -1449,12 +1452,20 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
                   >
                     <button
                       type="button"
-                      onClick={(e) => openEditor(e, 'response')}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (hasData && detectedCandidates.length > 0) {
+                          setExtractMenuAnchor(e.currentTarget.getBoundingClientRect());
+                        } else {
+                          openEditor(e, 'response');
+                        }
+                      }}
                       className="cursor-pointer hover:underline flex items-center gap-0.5 min-w-0 truncate"
-                      title={`Edit extraction path: ${config.extractPath}`}
+                      title={hasData && detectedCandidates.length > 0 ? `Change extraction path (${config.extractPath})` : `Edit extraction path: ${config.extractPath}`}
                     >
                       <KeyRound size={9} className="shrink-0" />
                       <span className="truncate">{config.extractPath}</span>
+                      {hasData && detectedCandidates.length > 0 && <ChevronDown size={8} className="shrink-0 opacity-75" />}
                     </button>
                     <button
                       type="button"
@@ -1897,14 +1908,33 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
           </div>
         )}
 
-        {/* Quick Suggestion: One-Click Extract for LLM / Structured Responses */}
+        {/* Compact Extract Path Selector & One-Click Apply */}
         {topCandidate && hasData && !isLoading && !config.extractPath && (
-          <div className="mx-3 mt-2 flex items-center justify-between rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1.5 text-xs dark:bg-indigo-500/15">
-            <div className="flex items-center gap-1.5 min-w-0 text-[11px] text-indigo-700 dark:text-indigo-300 font-medium truncate">
-              <Sparkles size={13} className="shrink-0 text-indigo-500" />
-              <span className="truncate">Extract <strong>{topCandidate.path}</strong></span>
-            </div>
+          <div className="mx-3 mt-2 flex items-center gap-1.5 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/50 p-1">
             <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setExtractMenuAnchor(e.currentTarget.getBoundingClientRect());
+              }}
+              className="flex h-6 flex-1 min-w-0 items-center justify-between gap-1.5 rounded-md border border-slate-200/80 dark:border-slate-700/70 bg-white dark:bg-slate-950/70 px-2 text-left transition-colors hover:border-indigo-500/50 cursor-pointer"
+              title={`Browse all ${detectedCandidates.length} response paths`}
+            >
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Sparkles size={11} className="shrink-0 text-indigo-500" />
+                <span className="truncate font-mono text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                  {topCandidate.path}
+                </span>
+              </div>
+              <div className="flex items-center gap-1 shrink-0 text-slate-400">
+                <span className="rounded bg-slate-100 dark:bg-slate-800 px-1 py-px font-mono text-[9px] font-semibold text-slate-500 dark:text-slate-400">
+                  {detectedCandidates.length}
+                </span>
+                <ChevronDown size={11} />
+              </div>
+            </button>
+            <button
+              type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 setApiNodeConfig(path, {
@@ -1914,10 +1944,10 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
                   view: 'file'
                 });
               }}
-              className="shrink-0 ml-2 rounded-md bg-indigo-600 px-2 py-0.5 text-[10px] font-bold text-white shadow-xs transition-colors hover:bg-indigo-500 active:scale-95"
+              className="inline-flex h-6 shrink-0 items-center rounded-md bg-indigo-600 px-2.5 text-[10px] font-semibold text-white transition-colors hover:bg-indigo-500 active:scale-95 cursor-pointer"
               title={`Extract ${topCandidate.path} and format response`}
             >
-              Extract & Format
+              Extract
             </button>
           </div>
         )}
@@ -2305,6 +2335,25 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
           onAbort={handleAbort}
           onClearData={clearData}
           onSyncDraft={handleSyncFullscreenDraft}
+        />
+
+        <ExtractPathPopover
+          isOpen={Boolean(extractMenuAnchor)}
+          anchorRect={extractMenuAnchor}
+          extractPath={config.extractPath || ''}
+          candidates={detectedCandidates}
+          onSelect={(selectedPath) => {
+            setApiNodeConfig(path, {
+              ...config,
+              extractPath: selectedPath,
+              responseFormat: config.responseFormat || 'markdown',
+              view: config.view || 'file',
+            });
+          }}
+          onClear={() => {
+            setApiNodeConfig(path, { ...config, extractPath: undefined });
+          }}
+          onClose={() => setExtractMenuAnchor(null)}
         />
       </div>
     </div>

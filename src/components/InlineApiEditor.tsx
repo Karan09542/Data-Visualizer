@@ -32,6 +32,9 @@ import JsonImageBase64Modal from './JsonImageBase64Modal';
 import { FreeApiModal } from './FreeApiModal';
 import { ExploreCompassIcon } from './icons';
 import type { FreeApiPreset } from '../constants/freeApis';
+import { AI_PROVIDER_PRESETS } from '../constants/aiProviderPresets';
+import { ExtractPathPicker } from './ExtractPathPicker';
+import { ImportCurlModal } from './ImportCurlModal';
 import {
   Check,
   Link2,
@@ -187,6 +190,7 @@ export function InlineApiEditor({ initialUrl, path, initialTab, onClose }: Inlin
   const [extractPath, setExtractPath] = useState(currentConfig.extractPath || '');
   const [responseFormat, setResponseFormat] = useState<'auto' | 'json' | 'markdown' | 'text'>(currentConfig.responseFormat || 'auto');
   const [streamEnabled, setStreamEnabled] = useState<boolean | undefined>(currentConfig.streamEnabled);
+  const [selectedAiProvider, setSelectedAiProvider] = useState<string>('ollama');
 
   const currentResponseData = apiNodeResponses[path];
   const candidatePaths = useMemo(() => detectCandidatePaths(currentResponseData), [currentResponseData]);
@@ -647,41 +651,54 @@ export function InlineApiEditor({ initialUrl, path, initialTab, onClose }: Inlin
     }
   };
 
-  // Preset for Ollama / LLM
-  const handleOllamaPreset = () => {
-    let nextUrl = url.trim();
-    if (nextUrl.includes(':11343')) {
-      nextUrl = nextUrl.replace(':11343', ':11434');
-    }
-    if (nextUrl.startsWith('https://localhost') || nextUrl.startsWith('https://127.0.0.1')) {
-      nextUrl = nextUrl.replace(/^https:\/\//i, 'http://');
-    }
-    if (!nextUrl || nextUrl === 'https://' || nextUrl === 'http://') {
-      nextUrl = 'http://localhost:11434/api/chat';
-    }
-    setUrl(nextUrl);
+  // Apply AI Provider Preset (Ollama / OpenAI / Anthropic / Gemini)
+  const applyAiProviderPreset = (providerId: string) => {
+    const preset = AI_PROVIDER_PRESETS.find((p) => p.id === providerId);
+    if (!preset) return;
 
-    setMethod('POST');
-    setExtractPath('message.content');
-    setResponseFormat('markdown');
-    setStreamEnabled(false);
+    let nextUrl = url.trim();
+    if (preset.id === 'ollama') {
+      if (nextUrl.includes(':11343')) nextUrl = nextUrl.replace(':11343', ':11434');
+      if (nextUrl.startsWith('https://localhost') || nextUrl.startsWith('https://127.0.0.1')) {
+        nextUrl = nextUrl.replace(/^https:\/\//i, 'http://');
+      }
+      if (!nextUrl || nextUrl === 'https://' || nextUrl === 'http://') {
+        nextUrl = preset.url;
+      }
+    } else if (!nextUrl || nextUrl === 'https://' || nextUrl === 'http://' || !nextUrl.includes(preset.hostHint)) {
+      nextUrl = preset.url;
+    }
+
+    setUrl(nextUrl);
+    setMethod(preset.method);
+    setExtractPath(preset.extractPath);
+    setResponseFormat(preset.responseFormat);
+    setStreamEnabled(preset.streamEnabled);
+
+    if (preset.headers && preset.headers.length > 0) {
+      const merged = [...headers];
+      for (const ph of preset.headers) {
+        const exists = merged.some((h) => h.key.trim().toLowerCase() === ph.key.toLowerCase());
+        if (!exists) {
+          merged.push({
+            id: Math.random().toString(36).substring(2, 9),
+            enabled: true,
+            key: ph.key,
+            value: ph.value,
+          });
+        }
+      }
+      setHeaders(merged);
+    }
+
     if (body.type === 'none' || !body.rawJson || body.rawJson.trim() === '' || body.rawJson.trim() === '{}') {
-      setBody({
-        type: 'json',
-        rawJson: JSON.stringify(
-          {
-            model: 'gemma4:e2b',
-            messages: [{ role: 'user', content: 'Why is the sky blue?' }],
-            stream: false,
-          },
-          null,
-          2
-        ),
-      });
+      setBody({ type: 'json', rawJson: JSON.stringify(preset.body, null, 2) });
     } else {
       try {
         const parsed = JSON.parse(body.rawJson);
-        parsed.stream = false;
+        if (preset.streamEnabled !== undefined) {
+          parsed.stream = preset.streamEnabled;
+        }
         setBody({ ...body, type: 'json', rawJson: JSON.stringify(parsed, null, 2) });
       } catch { }
     }
@@ -1761,14 +1778,14 @@ export function InlineApiEditor({ initialUrl, path, initialTab, onClose }: Inlin
               )}
 
               {body.type === 'none' && (
-                <div className="py-8 text-center text-xs text-slate-400">
-                  This request does not have a body payload.
+                <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 py-10 text-center text-xs text-slate-400">
+                  No request body payload. Select <strong>JSON</strong>, <strong>form-data</strong>, or <strong>Raw Text</strong> above.
                 </div>
               )}
 
-              {/* JSON Body - Presentation styled like API JSON response */}
+              {/* JSON Body */}
               {body.type === 'json' && (
-                <div className="flex flex-col gap-1.5">
+                <div className="flex flex-col">
                   {isJsonFullscreen ? (
                     <div className="relative rounded-xl overflow-hidden border border-dashed border-blue-500/40 bg-blue-500/5 dark:bg-blue-500/10 p-6 flex flex-col items-center justify-center gap-3 text-center min-h-[220px]">
                       <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/20 text-blue-500">
@@ -1776,7 +1793,7 @@ export function InlineApiEditor({ initialUrl, path, initialTab, onClose }: Inlin
                       </div>
                       <div className="space-y-1">
                         <div className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-200">
-                          {jsonFileName} is open in full screen
+                          JSON Body is open in full screen
                         </div>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400 max-w-xs">
                           The JSON editor is currently expanded to fill the entire viewport.
@@ -1792,88 +1809,99 @@ export function InlineApiEditor({ initialUrl, path, initialTab, onClose }: Inlin
                       </button>
                     </div>
                   ) : (
-                    <div className="relative rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f172a] shadow-sm">
-                      {/* Header bar matching API Response Viewer */}
-                      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 px-3 py-2 bg-slate-50/80 dark:bg-slate-900/60">
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-500">
-                            <FileJson size={16} />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="truncate font-mono text-[12px] font-semibold text-slate-900 dark:text-slate-100" title={jsonFileName}>
-                              {jsonFileName}
-                            </div>
-                            <div className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
-                              {['JSON', formatBytes(jsonSize), `${jsonLineCount} ${jsonLineCount === 1 ? 'line' : 'lines'}`].filter(Boolean).join(' · ')}
-                            </div>
-                          </div>
+                    <div className="relative flex flex-col rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0b1120]">
+                      {/* Integrated JSON Editor Header */}
+                      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/60 px-3 py-1.5">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <FileJson size={14} className="text-emerald-500 shrink-0" />
+                          <span className="font-mono text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                            application/json
+                          </span>
+                          {jsonError ? (
+                            <span
+                              className="truncate rounded bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-mono text-rose-500 max-w-[160px]"
+                              title={jsonError}
+                            >
+                              Syntax error
+                            </span>
+                          ) : (
+                            <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                              Valid
+                            </span>
+                          )}
+                          <span className="hidden sm:inline text-[10px] font-mono text-slate-400 dark:text-slate-500">
+                            · {jsonLineCount} {jsonLineCount === 1 ? 'line' : 'lines'} · {formatBytes(jsonSize)}
+                          </span>
                         </div>
-                        <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+                        <div className="flex shrink-0 items-center gap-1">
                           <button
                             type="button"
                             onClick={() => {
                               setDroppedImageFiles([]);
                               setShowImageBase64Modal(true);
                             }}
-                            className="inline-flex h-7 items-center gap-1.5 px-2 rounded-lg text-xs font-semibold text-purple-600 dark:text-purple-400 bg-purple-500/10 hover:bg-purple-500/20 dark:bg-purple-500/15 dark:hover:bg-purple-500/25 transition-colors cursor-pointer mr-0.5"
-                            title="Upload image and convert to Base64 (Ollama, Vision models)"
+                            className="inline-flex h-7 items-center gap-1 rounded-md bg-purple-500/10 px-2 text-[11px] font-semibold text-purple-600 dark:text-purple-400 hover:bg-purple-500/20 transition-colors cursor-pointer"
+                            title="Convert image to Base64 & insert (Ollama, Vision models)"
                             aria-label="Upload image and convert to Base64"
                           >
-                            <ImageIcon size={13} className="shrink-0" />
-                            <span className="hidden xs:inline">Image (Base64)</span>
+                            <ImageIcon size={12} className="shrink-0" />
+                            <span className="hidden xs:inline">Base64 Img</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => setWordWrap(!wordWrap)}
-                            className={`inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-200/60 hover:text-slate-700 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-200 ${wordWrap ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400' : ''
-                              }`}
+                            className={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
+                              wordWrap
+                                ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
+                                : 'text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200'
+                            }`}
                             title={wordWrap ? 'Word wrap: on' : 'Word wrap: off'}
                             aria-label="Toggle word wrap"
                           >
-                            <WrapText size={14} />
+                            <WrapText size={13} />
                           </button>
                           <button
                             type="button"
                             onClick={handlePrettifyJson}
-                            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-200/60 hover:text-blue-600 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-blue-400"
-                            title="Prettify / Format JSON with Prettier"
-                            aria-label="Prettify JSON with Prettier"
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-blue-500 dark:hover:bg-slate-800 cursor-pointer"
+                            title="Format JSON (Preserves {{variables}})"
+                            aria-label="Prettify JSON"
                           >
-                            <PrettierIcon size={14} />
+                            <PrettierIcon size={13} />
                           </button>
                           <button
                             type="button"
                             onClick={handleCopyJson}
-                            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-200/60 hover:text-slate-700 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
                             title={copiedJson ? 'Copied' : 'Copy JSON'}
                             aria-label="Copy JSON"
                           >
-                            {copiedJson ? <Check size={14} className="text-emerald-500" /> : <Copy size={14} />}
+                            {copiedJson ? <Check size={13} className="text-emerald-500" /> : <Copy size={13} />}
                           </button>
                           <button
                             type="button"
                             onClick={handleClearJson}
-                            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-200/60 hover:text-rose-500 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-rose-400"
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-rose-500 dark:hover:bg-slate-800 cursor-pointer"
                             title="Reset JSON to empty object"
                             aria-label="Reset JSON"
                           >
-                            <Trash2 size={14} />
+                            <Trash2 size={13} />
                           </button>
                           <button
                             type="button"
                             onClick={() => setIsJsonFullscreen(true)}
-                            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-200/60 hover:text-slate-700 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
-                            title="Full screen (Expand editor to full viewport)"
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
+                            title="Expand editor to full screen"
                             aria-label="Full screen editor"
                           >
-                            <Maximize2 size={14} />
+                            <Maximize2 size={13} />
                           </button>
                         </div>
                       </div>
 
                       {/* Code Area */}
                       <div
-                        className="relative w-full h-[220px]"
+                        className="relative w-full h-[240px]"
                         onDragOver={(e) => {
                           e.preventDefault();
                           e.stopPropagation();
@@ -1891,7 +1919,7 @@ export function InlineApiEditor({ initialUrl, path, initialTab, onClose }: Inlin
                         }}
                       >
                         <MonacoEditor
-                          height="220px"
+                          height="240px"
                           defaultLanguage="json"
                           language="json"
                           theme={isDark ? "api-vs-dark" : "api-light"}
@@ -1927,35 +1955,6 @@ export function InlineApiEditor({ initialUrl, path, initialTab, onClose }: Inlin
                           loading={monacoLoadingFallback}
                         />
                       </div>
-
-                      {/* Status bar */}
-                      <div className="flex items-center justify-between border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 px-3 py-1.5">
-                        <span className="text-[10px] font-mono text-slate-500 truncate mr-2">
-                          {jsonError ? (
-                            <span className="text-red-500 flex items-center gap-1"><AlertCircle size={11} className="shrink-0" /> <span className="truncate">{jsonError}</span></span>
-                          ) : (
-                            <span className="text-emerald-500/90 flex items-center gap-1 font-medium">
-                              <Check size={11} className="shrink-0" />
-                              <span>{/\{\{[a-zA-Z0-9_.-]+\}\}/.test(body.rawJson || '') ? 'Valid JSON (Dynamic Variables Enabled)' : 'Valid JSON'}</span>
-                            </span>
-                          )}
-                        </span>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="text-[10px] font-mono text-slate-400 dark:text-slate-500">
-                            application/json
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setIsJsonFullscreen(true)}
-                            className="inline-flex items-center gap-1 text-[10px] font-mono text-slate-400 hover:text-blue-600 dark:text-slate-500 dark:hover:text-blue-400 transition-colors cursor-pointer"
-                            title="Expand to full screen"
-                            aria-label="Expand to full screen"
-                          >
-                            <Maximize2 size={10} />
-                            <span className="hidden xs:inline">Fullscreen</span>
-                          </button>
-                        </div>
-                      </div>
                     </div>
                   )}
                 </div>
@@ -1963,14 +1962,22 @@ export function InlineApiEditor({ initialUrl, path, initialTab, onClose }: Inlin
 
               {/* Raw Text Body */}
               {body.type === 'raw' && (
-                <div className="flex flex-col gap-1.5">
+                <div className="flex flex-col overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0b1120]">
+                  <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/60 px-3 py-1.5">
+                    <span className="font-mono text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                      text/plain
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-400">
+                      {(body.rawText || '').length} chars
+                    </span>
+                  </div>
                   <textarea
                     value={body.rawText || ''}
                     onChange={(e) => setBody({ ...body, rawText: e.target.value })}
-                    rows={8}
+                    rows={9}
                     spellCheck={false}
                     placeholder="Raw text payload..."
-                    className="w-full resize-y rounded-xl border border-slate-200 bg-slate-50 p-3 font-mono text-xs leading-5 text-slate-900 outline-none focus:border-blue-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+                    className="w-full resize-y bg-transparent p-3 font-mono text-xs leading-5 text-slate-900 dark:text-slate-100 outline-none placeholder:text-slate-400/70"
                   />
                 </div>
               )}
@@ -2345,180 +2352,94 @@ export function InlineApiEditor({ initialUrl, path, initialTab, onClose }: Inlin
 
           {/* RESPONSE & EXTRACT TAB */}
           {activeTab === 'response' && (
-            <div className="flex flex-col gap-4">
-              {/* Presets & Info bar */}
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-500/20 bg-indigo-500/5 p-3 dark:border-indigo-500/30 dark:bg-indigo-500/10">
-                <div className="flex items-center gap-2">
-                  <Sparkles size={16} className="text-indigo-500 shrink-0" />
-                  <div className="text-xs">
-                    <span className="font-semibold text-slate-800 dark:text-slate-200">Response Extraction & LLM Optimizer</span>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">Extract any nested key from JSON (e.g. LLM answers) and format for display.</p>
+            <div className="flex flex-col gap-3.5">
+              {/* Compact Extensible AI / LLM Provider Preset */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 px-3.5 py-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-500">
+                    <Sparkles size={14} />
                   </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleOllamaPreset}
-                  className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-all hover:bg-indigo-500 active:scale-95 shrink-0"
-                >
-                  <Zap size={13} />
-                  <span>Configure for Ollama / LLM</span>
-                </button>
-              </div>
-
-              {/* 1. Stream Enable / Disable */}
-              <div className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-slate-50/50 p-3.5 dark:border-slate-800 dark:bg-slate-900/30">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Streaming Control (Ollama / OpenAI / LLMs)</label>
-                    <p className="text-[11px] text-slate-500">Controls whether the server sends a single complete response or live chunks.</p>
-                  </div>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-1">
-                  <button
-                    type="button"
-                    onClick={() => handleStreamToggle(false)}
-                    className={`flex flex-col items-start p-2.5 rounded-xl border text-left transition-all ${streamEnabled === false
-                      ? 'border-emerald-500/60 bg-emerald-500/10 ring-1 ring-emerald-500/30'
-                      : 'border-slate-200 dark:border-slate-800 hover:border-slate-300'
-                      }`}
-                  >
-                    <div className="flex items-center gap-1.5 font-bold text-xs text-emerald-600 dark:text-emerald-400">
-                      <span>Single Response</span>
-                      <span className="text-[10px] rounded bg-emerald-500/20 px-1 py-px font-semibold">Recommended</span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">AI Provider Preset</div>
+                    <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                      {AI_PROVIDER_PRESETS.find((p) => p.id === selectedAiProvider)?.description}
                     </div>
-                    <span className="text-[10px] text-slate-500 mt-1 leading-snug">Forces "stream": false so Ollama/OpenAI returns one clean JSON object without split chunks.</span>
-                  </button>
-
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="min-w-[150px] flex-1 sm:flex-initial">
+                    <CustomSelect
+                      value={selectedAiProvider}
+                      onChange={(val) => setSelectedAiProvider(val)}
+                      options={AI_PROVIDER_PRESETS.map((p) => ({
+                        value: p.id,
+                        label: p.label,
+                        description: p.hostHint,
+                      }))}
+                    />
+                  </div>
                   <button
                     type="button"
-                    onClick={() => handleStreamToggle(true)}
-                    className={`flex flex-col items-start p-2.5 rounded-xl border text-left transition-all ${streamEnabled === true
-                      ? 'border-blue-500/60 bg-blue-500/10 ring-1 ring-blue-500/30'
-                      : 'border-slate-200 dark:border-slate-800 hover:border-slate-300'
-                      }`}
+                    onClick={() => applyAiProviderPreset(selectedAiProvider)}
+                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-3 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/20 active:scale-95 transition-all shrink-0 cursor-pointer"
                   >
-                    <span className="font-bold text-xs text-blue-600 dark:text-blue-400">Stream Chunks</span>
-                    <span className="text-[10px] text-slate-500 mt-1 leading-snug">Forces "stream": true to stream live tokens and aggregate NDJSON/SSE.</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handleStreamToggle(undefined)}
-                    className={`flex flex-col items-start p-2.5 rounded-xl border text-left transition-all ${streamEnabled === undefined
-                      ? 'border-slate-400 bg-slate-100 dark:bg-slate-800 ring-1 ring-slate-400'
-                      : 'border-slate-200 dark:border-slate-800 hover:border-slate-300'
-                      }`}
-                  >
-                    <span className="font-bold text-xs text-slate-700 dark:text-slate-300">Auto / Default</span>
-                    <span className="text-[10px] text-slate-500 mt-1 leading-snug">Respects whatever is currently configured in the JSON request body.</span>
+                    <Zap size={12} />
+                    <span>Apply</span>
                   </button>
                 </div>
               </div>
 
-              {/* 2. Key / Path Extraction */}
-              <div className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-slate-50/50 p-3.5 dark:border-slate-800 dark:bg-slate-900/30">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Extract Key / JSONPath</label>
-                    <p className="text-[11px] text-slate-500">Pick any key or dot-path to extract directly onto the canvas (e.g. message.content, response, data.items).</p>
+              {/* Key Extraction */}
+              <ExtractPathPicker
+                extractPath={extractPath}
+                onChange={setExtractPath}
+                candidates={candidatePaths}
+                liveExtractedValue={liveExtractedValue}
+                hasResponseData={currentResponseData !== undefined}
+              />
+
+              {/* Streaming & Response Format */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="flex flex-col gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/30 p-3.5">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">Streaming Mode</label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {[
+                      { val: false, label: 'Single' },
+                      { val: true, label: 'Stream' },
+                      { val: undefined, label: 'Auto' },
+                    ].map((opt) => (
+                      <button
+                        key={String(opt.val)}
+                        type="button"
+                        onClick={() => handleStreamToggle(opt.val)}
+                        className={`rounded-lg border py-1.5 text-xs font-semibold transition-colors cursor-pointer ${streamEnabled === opt.val
+                          ? 'border-blue-500 bg-blue-500/10 text-blue-600 dark:text-blue-400'
+                          : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
                   </div>
-                  {extractPath && (
-                    <button
-                      type="button"
-                      onClick={() => setExtractPath('')}
-                      className="text-[11px] font-medium text-slate-500 hover:text-red-500"
-                    >
-                      Clear extraction
-                    </button>
-                  )}
                 </div>
 
-                <div className="relative mt-1">
-                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={extractPath}
-                    onChange={(e) => setExtractPath(e.target.value)}
-                    placeholder="e.g. message.content or data.items or choices[0].message.content"
-                    className="h-9 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-8 font-mono text-xs text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                  />
-                  {extractPath && (
-                    <button
-                      type="button"
-                      onClick={() => setExtractPath('')}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                    >
-                      <X size={13} />
-                    </button>
-                  )}
-                </div>
-
-                {/* Candidate path chips */}
-                {candidatePaths.length > 0 && (
-                  <div className="flex flex-col gap-1.5 mt-1">
-                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Detected keys in last response:</span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {candidatePaths.map((cand) => (
-                        <button
-                          key={cand.path}
-                          type="button"
-                          onClick={() => setExtractPath(cand.path)}
-                          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-mono transition-colors ${extractPath === cand.path
-                            ? 'border-indigo-500 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 font-bold'
-                            : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
-                            }`}
-                          title={`${cand.label} (${cand.preview})`}
-                        >
-                          <span>{cand.path}</span>
-                          <span className="text-[9px] text-slate-400 opacity-75 truncate max-w-[120px]">{cand.preview}</span>
-                        </button>
-                      ))}
-                    </div>
+                <div className="flex flex-col gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/30 p-3.5">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">Response Format</label>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {(['auto', 'markdown', 'json', 'text'] as const).map((fmt) => (
+                      <button
+                        key={fmt}
+                        type="button"
+                        onClick={() => setResponseFormat(fmt)}
+                        className={`rounded-lg border py-1.5 text-xs font-semibold capitalize transition-colors cursor-pointer ${responseFormat === fmt
+                          ? 'border-blue-500 bg-blue-500/10 text-blue-600 dark:text-blue-400'
+                          : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                      >
+                        {fmt}
+                      </button>
+                    ))}
                   </div>
-                )}
-
-                {/* Live Preview Box */}
-                {extractPath.trim() && (
-                  <div className="mt-2 rounded-lg border border-slate-200 bg-white p-2.5 font-mono text-[11px] dark:border-slate-800 dark:bg-slate-950">
-                    <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
-                      Live Preview for "{extractPath.trim()}"
-                    </div>
-                    {liveExtractedValue !== undefined ? (
-                      <div className="custom-scrollbar max-h-24 overflow-y-auto whitespace-pre-wrap break-all text-slate-800 dark:text-slate-200">
-                        {typeof liveExtractedValue === 'string'
-                          ? liveExtractedValue
-                          : JSON.stringify(liveExtractedValue, null, 2)}
-                      </div>
-                    ) : (
-                      <span className="text-amber-500 italic">Key not found in current response.</span>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* 3. Response Formatting */}
-              <div className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-slate-50/50 p-3.5 dark:border-slate-800 dark:bg-slate-900/30">
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Response Formatting Mode</label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {[
-                    { id: 'auto', label: 'Auto', hint: 'Default behavior' },
-                    { id: 'markdown', label: 'Markdown', hint: 'Headers, bold, code fences' },
-                    { id: 'json', label: 'Formatted JSON', hint: 'Indented syntax' },
-                    { id: 'text', label: 'Plain Text', hint: 'Raw readable text' },
-                  ].map((fmt) => (
-                    <button
-                      key={fmt.id}
-                      type="button"
-                      onClick={() => setResponseFormat(fmt.id as any)}
-                      className={`flex flex-col items-start p-2 rounded-lg border text-left transition-all ${responseFormat === fmt.id
-                        ? 'border-blue-500 bg-blue-500/10 font-bold text-blue-600 dark:text-blue-400'
-                        : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300'
-                        }`}
-                    >
-                      <span className="text-xs">{fmt.label}</span>
-                      <span className="text-[9px] text-slate-400 leading-tight">{fmt.hint}</span>
-                    </button>
-                  ))}
                 </div>
               </div>
             </div>
@@ -2527,842 +2448,331 @@ export function InlineApiEditor({ initialUrl, path, initialTab, onClose }: Inlin
           {/* VARIABLES TAB */}
           {activeTab === 'variables' && (
             <div className="flex flex-col gap-4">
-              {/* Header card with Overview, Active Scope & Actions */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40">
-                <div className="flex items-start gap-2.5">
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 mt-0.5">
-                    <Braces size={16} />
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 p-3">
+                <div className="flex items-center gap-2">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400">
+                    <Braces size={15} />
                   </div>
                   <div>
-                    <h3 className="text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
-                      <span>Dynamic Variables & Environments</span>
-                      <span className="rounded bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-blue-600 dark:text-blue-400">
-                        {`{{var}}`}
-                      </span>
-                    </h3>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
-                      Group and interpolate variables across URL, Headers, Params, Auth, or JSON Body.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
-                  {/* Active Scope Selector */}
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Scope:</span>
-                    <div className="w-48 sm:w-56">
-                      <CustomSelect
-                        value={activeVariableGroup}
-                        onChange={(val) => setActiveVariableGroup(val)}
-                        options={availableGroups.map((grp) => ({
-                          value: grp,
-                          label: grp === 'All' ? 'All Groups (Default)' : `Group: ${grp}`,
-                          icon: <Folder size={12} className={grp === 'All' ? 'text-blue-500' : 'text-slate-400'} />,
-                          description: grp === 'All' ? 'Active in all groups' : `Filter to "${grp}" group`,
-                        }))}
-                        renderTrigger={({ ref, isOpen, props }) => (
-                          <button
-                            ref={ref}
-                            type="button"
-                            {...props}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              props.onClick?.(e);
-                            }}
-                            className={`flex h-8 w-full items-center justify-between gap-1.5 px-2.5 rounded-lg border text-xs font-semibold transition-all outline-none cursor-pointer ${isOpen
-                              ? 'border-blue-500 ring-2 ring-blue-500/20 bg-blue-50/40 dark:bg-blue-950/20 text-blue-600 dark:text-blue-400'
-                              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-600'
-                              }`}
-                          >
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <Folder size={12} className={activeVariableGroup === 'All' ? 'text-blue-500 shrink-0' : 'text-slate-400 shrink-0'} />
-                              <span className="truncate">
-                                {activeVariableGroup === 'All' ? 'All Groups (Default)' : `Group: ${activeVariableGroup}`}
-                              </span>
-                            </div>
-                            <ChevronDown
-                              size={12}
-                              className={`text-slate-400 shrink-0 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}
-                            />
-                          </button>
-                        )}
-                      />
+                    <div className="text-xs font-bold text-slate-800 dark:text-slate-100">Environment &amp; Variables</div>
+                    <div className="text-[11px] text-slate-500">
+                      Use <code className="text-blue-600 dark:text-blue-400">{`{{key}}`}</code> anywhere in URL, Headers, Auth, or Body
                     </div>
                   </div>
-
-                  {/* Add Variable Button */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const newVar: ApiVariable = {
-                        id: Math.random().toString(36).substring(2, 9),
-                        enabled: true,
-                        key: '',
-                        value: '',
-                        group: selectedGroupFilter === 'All' ? 'General' : selectedGroupFilter,
-                        description: '',
-                        isSecret: false,
-                      };
-                      setVariables([...variables, newVar]);
-                    }}
-                    className="inline-flex h-7.5 items-center gap-1 rounded-lg bg-blue-600 hover:bg-blue-500 px-2.5 text-xs font-semibold text-white transition-all shadow-xs cursor-pointer active:scale-95"
-                  >
-                    <Plus size={13} />
-                    <span>Add Variable</span>
-                  </button>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-semibold text-slate-500">Active scope:</span>
+                  <div className="min-w-[120px]">
+                    <CustomSelect
+                      value={activeVariableGroup}
+                      onChange={(val) => setActiveVariableGroup(val)}
+                      options={availableGroups.map((g) => ({ label: g, value: g }))}
+                    />
+                  </div>
                 </div>
               </div>
 
-              {/* Group Filter Chips & Search Bar */}
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
-                {/* Group Filter Tabs */}
-                <div
-                  className="flex items-center gap-1.5 overflow-x-auto no-scrollbar scrollbar-none pb-0.5"
-                  style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-                >
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mr-1 shrink-0">
-                    Filter:
-                  </span>
-                  {availableGroups.map((grp) => {
-                    const count = grp === 'All'
-                      ? variables.length
-                      : variables.filter((v) => (v.group || 'General').toLowerCase() === grp.toLowerCase()).length;
-                    const isSelected = selectedGroupFilter.toLowerCase() === grp.toLowerCase();
-                    return (
-                      <button
-                        key={grp}
-                        type="button"
-                        onClick={() => setSelectedGroupFilter(grp)}
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition-all cursor-pointer ${isSelected
-                          ? 'bg-blue-600 text-white shadow-xs font-semibold'
-                          : 'bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700/80'
-                          }`}
-                      >
-                        <Folder size={11} className={isSelected ? 'text-white' : 'text-slate-400'} />
-                        <span>{grp}</span>
-                        <span className={`text-[10px] px-1 rounded-full ${isSelected ? 'bg-blue-700/50 text-white' : 'bg-slate-200 dark:bg-slate-700 text-slate-500'}`}>
-                          {count}
-                        </span>
-                      </button>
-                    );
-                  })}
-
-                  {/* Add Group Inline Trigger */}
+              {/* Filter & Add Variable */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full" style={{ scrollbarWidth: 'none' }}>
+                  {availableGroups.map((grp) => (
+                    <button
+                      key={grp}
+                      type="button"
+                      onClick={() => setSelectedGroupFilter(grp)}
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                        selectedGroupFilter.toLowerCase() === grp.toLowerCase()
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {grp}
+                    </button>
+                  ))}
                   {showAddGroupInput ? (
-                    <div className="flex items-center gap-1 shrink-0 animate-in fade-in">
+                    <form
+                      className="inline-flex items-center gap-1"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const clean = newGroupNameInput.trim();
+                        if (clean) {
+                          setVariables([
+                            ...variables,
+                            {
+                              id: Math.random().toString(36).substring(2, 9),
+                              enabled: true,
+                              key: 'NEW_VAR',
+                              value: '',
+                              group: clean,
+                            },
+                          ]);
+                          setSelectedGroupFilter(clean);
+                          setActiveVariableGroup(clean);
+                        }
+                        setNewGroupNameInput('');
+                        setShowAddGroupInput(false);
+                      }}
+                    >
                       <input
-                        type="text"
+                        autoFocus
                         value={newGroupNameInput}
                         onChange={(e) => setNewGroupNameInput(e.target.value)}
-                        placeholder="Group name..."
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter' && newGroupNameInput.trim()) {
-                            setSelectedGroupFilter(newGroupNameInput.trim());
+                          if (e.key === 'Escape') {
+                            setShowAddGroupInput(false);
                             setNewGroupNameInput('');
-                            setShowAddGroupInput(false);
-                          } else if (e.key === 'Escape') {
-                            setShowAddGroupInput(false);
                           }
                         }}
-                        autoFocus
-                        className="h-7 w-28 rounded-md border border-blue-500 bg-white px-2 text-xs outline-none dark:bg-slate-900 dark:text-slate-100"
+                        placeholder="Group name"
+                        className="h-7 w-24 rounded-md border border-blue-500 bg-white dark:bg-slate-950 px-2 text-[11px] outline-none"
                       />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (newGroupNameInput.trim()) {
-                            setSelectedGroupFilter(newGroupNameInput.trim());
-                            setNewGroupNameInput('');
-                          }
-                          setShowAddGroupInput(false);
-                        }}
-                        className="h-7 px-1.5 rounded bg-blue-600 text-white text-xs font-bold hover:bg-blue-500 cursor-pointer"
-                      >
-                        OK
+                      <button type="submit" className="rounded-md bg-blue-600 px-2 py-1 text-[10px] font-bold text-white cursor-pointer">
+                        Add
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setShowAddGroupInput(false)}
-                        className="h-7 px-1 rounded text-slate-400 hover:text-slate-600 cursor-pointer"
-                      >
-                        <X size={13} />
-                      </button>
-                    </div>
+                    </form>
                   ) : (
                     <button
                       type="button"
                       onClick={() => setShowAddGroupInput(true)}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 text-slate-500 hover:text-blue-600 dark:hover:text-blue-400 hover:border-blue-400 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 px-2 py-1 text-[11px] font-medium text-slate-500 hover:text-blue-600 cursor-pointer"
                     >
-                      <Plus size={11} />
-                      <span>Group</span>
+                      <Folder size={11} />
+                      <span>+ Group</span>
                     </button>
                   )}
                 </div>
 
-                {/* Search Box */}
-                <div className="relative min-w-[180px] sm:w-48 shrink-0">
-                  <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={variableSearchQuery}
-                    onChange={(e) => setVariableSearchQuery(e.target.value)}
-                    placeholder="Search variables..."
-                    className="h-7.5 w-full rounded-lg border border-slate-200 bg-white pl-7 pr-6 text-xs text-slate-800 placeholder:text-slate-400 outline-none focus:border-blue-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
-                  />
-                  {variableSearchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setVariableSearchQuery('')}
-                      className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
-                    >
-                      <X size={11} />
-                    </button>
-                  )}
+                <div className="flex items-center gap-2 ml-auto">
+                  <div className="relative">
+                    <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={variableSearchQuery}
+                      onChange={(e) => setVariableSearchQuery(e.target.value)}
+                      placeholder="Filter vars..."
+                      className="h-7 w-32 sm:w-40 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 pl-7 pr-2 text-xs outline-none focus:border-blue-500"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetGroup = selectedGroupFilter === 'All' ? 'General' : selectedGroupFilter;
+                      setVariables([
+                        ...variables,
+                        {
+                          id: Math.random().toString(36).substring(2, 9),
+                          enabled: true,
+                          key: '',
+                          value: '',
+                          group: targetGroup,
+                        },
+                      ]);
+                    }}
+                    className="inline-flex h-7 items-center gap-1 rounded-lg bg-blue-600 px-2.5 text-xs font-semibold text-white hover:bg-blue-500 cursor-pointer"
+                  >
+                    <Plus size={12} /> Add Var
+                  </button>
                 </div>
               </div>
 
-              {/* Variables Table */}
               {filteredVariables.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-10 px-4 rounded-xl border border-dashed border-slate-200 dark:border-slate-800 text-center">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/10 text-blue-500 mb-2">
-                    <Braces size={20} />
-                  </div>
-                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    {variables.length === 0
-                      ? 'No variables created yet'
-                      : 'No variables match the selected filter'}
-                  </p>
-                  <p className="text-[11px] text-slate-500 max-w-sm mt-0.5 mb-3">
-                    Variables allow you to parametrize endpoints, tokens, IDs, and payloads. Use them anywhere with{' '}
-                    <code className="text-blue-500 font-mono font-semibold">{'{{var}}'}</code>.
-                  </p>
-                  {variables.length === 0 && (
-                    <div className="flex flex-wrap items-center justify-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setVariables([
-                            {
-                              id: Math.random().toString(36).substring(2, 9),
-                              enabled: true,
-                              key: 'baseUrl',
-                              value: 'http://localhost:11434',
-                              group: 'Ollama',
-                              description: 'Local Ollama API server',
-                              isSecret: false,
-                            },
-                            {
-                              id: Math.random().toString(36).substring(2, 9),
-                              enabled: true,
-                              key: 'model',
-                              value: 'gemma4:e2b',
-                              group: 'Ollama',
-                              description: 'Active model name',
-                              isSecret: false,
-                            },
-                          ]);
-                          setSelectedGroupFilter('All');
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-blue-500 hover:text-blue-500 shadow-xs cursor-pointer"
-                      >
-                        <Sparkles size={12} className="text-amber-500" />
-                        <span>Load Ollama Preset</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setVariables([
-                            {
-                              id: Math.random().toString(36).substring(2, 9),
-                              enabled: true,
-                              key: 'baseUrl',
-                              value: 'http://localhost:3000',
-                              group: 'Dev',
-                              description: 'Local development server',
-                            },
-                            {
-                              id: Math.random().toString(36).substring(2, 9),
-                              enabled: true,
-                              key: 'baseUrl',
-                              value: 'https://api.example.com',
-                              group: 'Prod',
-                              description: 'Production API endpoint',
-                            },
-                            {
-                              id: Math.random().toString(36).substring(2, 9),
-                              enabled: true,
-                              key: 'token',
-                              value: 'sk-my-secret-key-12345',
-                              group: 'Auth',
-                              description: 'Bearer authorization token',
-                              isSecret: true,
-                            },
-                          ]);
-                          setSelectedGroupFilter('All');
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-blue-500 hover:text-blue-500 shadow-xs cursor-pointer"
-                      >
-                        <Layers size={12} className="text-blue-500" />
-                        <span>Load Dev/Prod Environments</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const newVar: ApiVariable = {
-                            id: Math.random().toString(36).substring(2, 9),
-                            enabled: true,
-                            key: '',
-                            value: '',
-                            group: 'General',
-                            description: '',
-                            isSecret: false,
-                          };
-                          setVariables([...variables, newVar]);
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-medium text-white shadow-xs cursor-pointer"
-                      >
-                        <Plus size={12} />
-                        <span>Add Empty Variable</span>
-                      </button>
-                    </div>
-                  )}
+                <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 py-8 text-center text-xs text-slate-400">
+                  No variables in this view. Click <strong>Add Var</strong> to create one.
                 </div>
               ) : (
-                <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs">
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs min-w-[620px]">
-                      <thead className="bg-slate-50 dark:bg-slate-900/60 text-slate-500 border-b border-slate-200 dark:border-slate-800 font-semibold">
-                        <tr>
-                          <th className="w-8 px-3 py-2 text-center">
-                            <div className="flex items-center justify-center">
-                              <ModernCheckbox
-                                checked={variables.length > 0 && variables.every((v) => v.enabled !== false)}
-                                onChange={(checked: boolean) => {
-                                  const next = variables.map((v) => ({ ...v, enabled: checked }));
-                                  setVariables(next);
-                                }}
-                              />
-                            </div>
-                          </th>
-                          <th className="px-3 py-2 w-48">Variable Name</th>
-                          <th className="px-3 py-2">Value</th>
-                          <th className="px-3 py-2 w-32">Group</th>
-                          <th className="px-3 py-2 w-40">Description</th>
-                          <th className="w-20 px-2 py-2 text-right">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-                        {filteredVariables.map((v) => {
-                          const originalIdx = variables.findIndex((orig) => orig.id === v.id);
-                          const isSecret = Boolean(v.isSecret);
-                          const isShowingSecret = Boolean(showSecretMap[v.id]);
-
-                          return (
-                            <tr key={v.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-900/30 transition-colors">
-                              {/* Enable Checkbox */}
-                              <td className="px-3 py-1.5 text-center">
-                                <div className="flex items-center justify-center">
-                                  <ModernCheckbox
-                                    checked={v.enabled !== false}
-                                    onChange={(checked: boolean) => {
-                                      const next = [...variables];
-                                      next[originalIdx].enabled = checked;
-                                      setVariables(next);
-                                    }}
-                                  />
-                                </div>
-                              </td>
-
-                              {/* Key with {{ }} frame */}
-                              <td className="px-3 py-1.5">
-                                <div className="flex items-center rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80 px-2 py-1 focus-within:border-blue-500 focus-within:ring-1 focus-within:ring-blue-500/20">
-                                  <span className="font-mono text-slate-400 select-none text-[11px] font-bold mr-0.5">
-                                    {'{{'}
-                                  </span>
-                                  <input
-                                    type="text"
-                                    value={v.key}
-                                    placeholder="var_name"
-                                    onChange={(e) => {
-                                      const sanitized = e.target.value.replace(/[^a-zA-Z0-9_.-]/g, '');
-                                      const next = [...variables];
-                                      next[originalIdx].key = sanitized;
-                                      setVariables(next);
-                                    }}
-                                    className="w-full bg-transparent font-mono text-xs font-semibold text-slate-800 dark:text-slate-200 placeholder:text-slate-400 outline-none"
-                                  />
-                                  <span className="font-mono text-slate-400 select-none text-[11px] font-bold ml-0.5">
-                                    {'}}'}
-                                  </span>
-                                </div>
-                              </td>
-
-                              {/* Value with Secret Toggle */}
-                              <td className="px-3 py-1.5">
-                                <div className="relative flex items-center">
-                                  <input
-                                    type={isSecret && !isShowingSecret ? 'password' : 'text'}
-                                    value={v.value}
-                                    placeholder="value"
-                                    onChange={(e) => {
-                                      const next = [...variables];
-                                      next[originalIdx].value = e.target.value;
-                                      setVariables(next);
-                                    }}
-                                    className="w-full rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-2.5 py-1 pr-7 font-mono text-xs text-slate-800 dark:text-slate-200 placeholder:text-slate-400 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/20"
-                                  />
-                                  {isSecret && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setShowSecretMap((prev) => ({ ...prev, [v.id]: !prev[v.id] }));
-                                      }}
-                                      className="absolute right-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
-                                      title={isShowingSecret ? 'Hide secret' : 'Reveal secret'}
-                                    >
-                                      {isShowingSecret ? <EyeOff size={12} /> : <Eye size={12} />}
-                                    </button>
-                                  )}
-                                </div>
-                              </td>
-
-                              {/* Group */}
-                              <td className="px-3 py-1.5">
-                                <input
-                                  type="text"
-                                  value={v.group}
-                                  placeholder="General"
-                                  onChange={(e) => {
-                                    const next = [...variables];
-                                    next[originalIdx].group = e.target.value;
-                                    setVariables(next);
-                                  }}
-                                  className="w-full rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-2 py-1 text-xs text-slate-700 dark:text-slate-300 placeholder:text-slate-400 outline-none focus:border-blue-500"
-                                />
-                              </td>
-
-                              {/* Description */}
-                              <td className="px-3 py-1.5">
-                                <input
-                                  type="text"
-                                  value={v.description || ''}
-                                  placeholder="Optional note"
-                                  onChange={(e) => {
-                                    const next = [...variables];
-                                    next[originalIdx].description = e.target.value;
-                                    setVariables(next);
-                                  }}
-                                  className="w-full rounded-md border border-transparent bg-transparent px-2 py-1 text-xs text-slate-500 placeholder:text-slate-400 outline-none hover:border-slate-200 focus:border-slate-300 dark:hover:border-slate-800 dark:focus:border-slate-700"
-                                />
-                              </td>
-
-                              {/* Actions */}
-                              <td className="px-2 py-1.5 text-right whitespace-nowrap">
-                                <div className="inline-flex items-center gap-1 justify-end">
-                                  {/* Copy {{var}} chip */}
-                                  <button
-                                    type="button"
-                                    onClick={async () => {
-                                      if (!v.key) return;
-                                      const text = `{{${v.key}}}`;
-                                      await navigator.clipboard.writeText(text);
-                                      setCopiedVarKey(v.key);
-                                      setTimeout(() => setCopiedVarKey(null), 1500);
-                                    }}
-                                    className={`p-1.5 rounded-lg transition-colors cursor-pointer ${copiedVarKey === v.key
-                                      ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                                      : 'text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-                                      }`}
-                                    title={`Copy {{${v.key || 'var'}}} to clipboard`}
-                                  >
-                                    {copiedVarKey === v.key ? <Check size={12} /> : <Copy size={12} />}
-                                  </button>
-
-                                  {/* Secret Masking Toggle */}
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const next = [...variables];
-                                      next[originalIdx].isSecret = !v.isSecret;
-                                      setVariables(next);
-                                    }}
-                                    className={`p-1.5 rounded-lg transition-colors cursor-pointer ${isSecret
-                                      ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                                      : 'text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                                      }`}
-                                    title={isSecret ? 'Marked as Secret (masked)' : 'Mark as Secret'}
-                                  >
-                                    {isSecret ? <Lock size={12} /> : <Unlock size={12} />}
-                                  </button>
-
-                                  {/* Delete Variable */}
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const next = variables.filter((_, i) => i !== originalIdx);
-                                      setVariables(next);
-                                    }}
-                                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors cursor-pointer"
-                                    title="Delete variable"
-                                  >
-                                    <Trash2 size={12} />
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0c1220] divide-y divide-slate-200 dark:divide-slate-800">
+                  {filteredVariables.map((v) => {
+                    const revealed = !!showSecretMap[v.id];
+                    return (
+                      <div key={v.id} className="flex flex-col sm:flex-row sm:items-center">
+                        <div className="flex items-center flex-1 min-w-0 border-b sm:border-b-0 sm:border-r border-slate-100 dark:border-slate-800/70 focus-within:bg-blue-500/[0.04]">
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center border-r border-slate-100 dark:border-slate-800/70 bg-slate-50/70 dark:bg-slate-900/40">
+                            <ModernCheckbox
+                              checked={v.enabled !== false}
+                              onChange={(checked: boolean) =>
+                                setVariables(variables.map((item) => (item.id === v.id ? { ...item, enabled: checked } : item)))
+                              }
+                            />
+                          </div>
+                          <span className="sm:hidden pl-2.5 pr-1.5 text-[10px] font-mono font-semibold uppercase tracking-wider text-slate-400 select-none shrink-0">
+                            Var
+                          </span>
+                          <input
+                            type="text"
+                            value={v.key}
+                            onChange={(e) =>
+                              setVariables(variables.map((item) => (item.id === v.id ? { ...item, key: e.target.value } : item)))
+                            }
+                            placeholder="VARIABLE_NAME"
+                            className="h-9 flex-1 min-w-0 bg-transparent px-2 sm:px-3 font-mono text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400/70 outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setVariables(variables.filter((item) => item.id !== v.id))}
+                            className="sm:hidden flex h-9 w-9 shrink-0 items-center justify-center border-l border-slate-100 dark:border-slate-800/70 text-slate-400 hover:bg-rose-500/10 hover:text-rose-500 cursor-pointer"
+                            title="Delete variable"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                        <div className="flex items-center flex-[1.3] min-w-0 focus-within:bg-blue-500/[0.04]">
+                          <div className="sm:hidden flex h-9 w-9 shrink-0 items-center justify-center border-r border-slate-100 dark:border-slate-800/70 bg-slate-50/70 dark:bg-slate-900/40 font-mono text-[11px] text-slate-400 select-none">
+                            =
+                          </div>
+                          <span className="sm:hidden pl-2.5 pr-1.5 text-[10px] font-mono font-semibold uppercase tracking-wider text-slate-400 select-none shrink-0">
+                            Val
+                          </span>
+                          <div className="relative flex-1 min-w-0">
+                            <input
+                              type={v.isSecret && !revealed ? 'password' : 'text'}
+                              value={v.value}
+                              onChange={(e) =>
+                                setVariables(variables.map((item) => (item.id === v.id ? { ...item, value: e.target.value } : item)))
+                              }
+                              placeholder="value"
+                              className="h-9 w-full bg-transparent px-2 sm:px-3 pr-8 font-mono text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400/70 outline-none"
+                            />
+                            {v.isSecret && (
+                              <button
+                                type="button"
+                                onClick={() => setShowSecretMap((m) => ({ ...m, [v.id]: !m[v.id] }))}
+                                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                              >
+                                {revealed ? <EyeOff size={12} /> : <Eye size={12} />}
+                              </button>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setVariables(variables.map((item) => (item.id === v.id ? { ...item, isSecret: !item.isSecret } : item)))
+                            }
+                            className={`h-9 w-8 shrink-0 inline-flex items-center justify-center border-l border-slate-100 dark:border-slate-800/70 cursor-pointer ${
+                              v.isSecret
+                                ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                                : 'text-slate-400 hover:text-slate-600'
+                            }`}
+                            title={v.isSecret ? 'Secret enabled' : 'Mark as secret'}
+                          >
+                            {v.isSecret ? <Lock size={12} /> : <Unlock size={12} />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!v.key.trim()) return;
+                              await navigator.clipboard.writeText(`{{${v.key.trim()}}}`);
+                              setCopiedVarKey(v.id);
+                              setTimeout(() => setCopiedVarKey(null), 1500);
+                            }}
+                            className="h-9 w-8 shrink-0 inline-flex items-center justify-center border-l border-slate-100 dark:border-slate-800/70 text-slate-400 hover:text-blue-500 cursor-pointer"
+                            title="Copy {{variable}}"
+                          >
+                            {copiedVarKey === v.id ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setVariables(variables.filter((item) => item.id !== v.id))}
+                            className="hidden sm:inline-flex h-9 w-9 shrink-0 items-center justify-center border-l border-slate-100 dark:border-slate-800/70 text-slate-400 hover:bg-rose-500/10 hover:text-rose-500 cursor-pointer"
+                            title="Delete variable"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
 
-              {/* Quick Preset Buttons Row */}
-              <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/30">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1">
-                    <Sparkles size={12} className="text-amber-500" />
-                    <span>Presets:</span>
-                  </span>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const existingKeys = new Set(variables.map((v) => `${v.group}.${v.key}`));
-                      const toAdd: ApiVariable[] = [];
-                      if (!existingKeys.has('Ollama.baseUrl')) {
-                        toAdd.push({
-                          id: Math.random().toString(36).substring(2, 9),
-                          enabled: true,
-                          key: 'baseUrl',
-                          value: 'http://localhost:11434',
-                          group: 'Ollama',
-                          description: 'Ollama server root',
-                        });
-                      }
-                      if (!existingKeys.has('Ollama.model')) {
-                        toAdd.push({
-                          id: Math.random().toString(36).substring(2, 9),
-                          enabled: true,
-                          key: 'model',
-                          value: 'gemma4:e2b',
-                          group: 'Ollama',
-                          description: 'Default LLM model',
-                        });
-                      }
-                      setVariables([...variables, ...toAdd]);
-                      setSelectedGroupFilter('Ollama');
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-medium text-slate-700 dark:text-slate-300 hover:border-blue-500 hover:text-blue-500 shadow-xs cursor-pointer"
-                  >
-                    <span>+ Ollama (Local)</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const toAdd: ApiVariable[] = [
-                        {
-                          id: Math.random().toString(36).substring(2, 9),
-                          enabled: true,
-                          key: 'baseUrl',
-                          value: 'http://localhost:3000',
-                          group: 'Dev',
-                          description: 'Development server',
-                        },
-                        {
-                          id: Math.random().toString(36).substring(2, 9),
-                          enabled: true,
-                          key: 'baseUrl',
-                          value: 'https://api.myproduction.com',
-                          group: 'Prod',
-                          description: 'Production server',
-                        },
-                      ];
-                      setVariables([...variables, ...toAdd]);
-                      setSelectedGroupFilter('Dev');
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-medium text-slate-700 dark:text-slate-300 hover:border-blue-500 hover:text-blue-500 shadow-xs cursor-pointer"
-                  >
-                    <span>+ Dev & Prod Envs</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const tokenVar: ApiVariable = {
-                        id: Math.random().toString(36).substring(2, 9),
-                        enabled: true,
-                        key: 'token',
-                        value: 'sk-my-secret-key-12345',
-                        group: 'Auth',
-                        description: 'Authorization token',
-                        isSecret: true,
-                      };
-                      setVariables([...variables, tokenVar]);
-                      setSelectedGroupFilter('Auth');
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-[11px] font-medium text-slate-700 dark:text-slate-300 hover:border-blue-500 hover:text-blue-500 shadow-xs cursor-pointer"
-                  >
-                    <span>+ Auth Token</span>
-                  </button>
-                </div>
-
-                {variables.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (window.confirm('Are you sure you want to clear all variables?')) {
-                        setVariables([]);
-                        setSelectedGroupFilter('All');
-                      }
-                    }}
-                    className="text-[11px] text-slate-400 hover:text-red-500 transition-colors cursor-pointer"
-                  >
-                    Clear all
-                  </button>
-                )}
-              </div>
-
-              {/* Live Click-to-Copy Chips & Syntax Cheatsheet */}
-              {variables.filter((v) => v.enabled !== false && v.key.trim()).length > 0 && (
-                <div className="flex flex-col gap-2 p-3 rounded-xl border border-blue-500/20 bg-blue-500/5 dark:bg-blue-500/10">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-blue-700 dark:text-blue-300 flex items-center gap-1.5">
-                      <Copy size={12} />
-                      <span>Click any variable chip below to copy:</span>
-                    </span>
-                    {copiedVarKey && (
-                      <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 animate-in fade-in">
-                        Copied {`{{${copiedVarKey}}}`}!
+              {/* Upstream Chained Node Variables */}
+              {availableNodeVars.length > 0 && (
+                <div className="mt-1 flex flex-col gap-2 rounded-xl border border-cyan-500/25 bg-cyan-500/5 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-700 dark:text-cyan-300">
+                      <Link2 size={14} />
+                      <span>Available Chained Upstream Variables ({availableNodeVars.length})</span>
+                    </div>
+                    {copiedChainedToken && (
+                      <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                        Copied {`{{${copiedChainedToken}}}`}
                       </span>
                     )}
                   </div>
-
-                  <div className="flex flex-wrap gap-1.5">
-                    {variables
-                      .filter((v) => v.enabled !== false && v.key.trim())
-                      .map((v) => (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-48 overflow-y-auto custom-scrollbar">
+                    {availableNodeVars.map((nv) => {
+                      const token = `{{${nv.token}}}`;
+                      return (
                         <button
-                          key={v.id}
+                          key={nv.token}
                           type="button"
                           onClick={async () => {
-                            await navigator.clipboard.writeText(`{{${v.key}}}`);
-                            setCopiedVarKey(v.key);
-                            setTimeout(() => setCopiedVarKey(null), 1500);
+                            await navigator.clipboard.writeText(token);
+                            setCopiedChainedToken(nv.token);
+                            setTimeout(() => setCopiedChainedToken(null), 1500);
                           }}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-blue-500/30 bg-white dark:bg-slate-900 text-[11px] font-mono text-blue-600 dark:text-blue-400 hover:border-blue-500 hover:scale-105 transition-all shadow-xs cursor-pointer"
-                          title={`Click to copy {{${v.key}}}\nValue: ${v.isSecret ? '●●●●●●' : v.value}\nGroup: ${v.group || 'General'}`}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-cyan-500/20 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-left hover:border-cyan-500/50 transition-colors cursor-pointer"
+                          title={`Click to copy ${token}`}
                         >
-                          <span className="font-semibold">{`{{${v.key}}}`}</span>
-                          <span className="text-[9px] text-slate-400 max-w-[100px] truncate">
-                            {v.isSecret ? '●●●' : `=${v.value}`}
+                          <span className="font-mono text-[11px] font-semibold text-slate-800 dark:text-slate-100 truncate">
+                            {token}
+                          </span>
+                          <span className="font-mono text-[10px] text-slate-400 truncate max-w-[110px]">
+                            = {nv.preview}
                           </span>
                         </button>
-                      ))}
-                  </div>
-
-                  <div className="text-[10px] text-slate-500 dark:text-slate-400 pt-1 border-t border-blue-500/15">
-                    <strong>Syntax:</strong> Use <code className="font-mono text-blue-600 dark:text-blue-400 font-semibold">{'{{var}}'}</code> anywhere, or prefix with group name like <code className="font-mono text-blue-600 dark:text-blue-400 font-semibold">{'{{dev.baseUrl}}'}</code> to target a specific group regardless of active scope.
+                      );
+                    })}
                   </div>
                 </div>
               )}
-
-              {/* CANVAS NODE VARIABLE CHAINING SECTION */}
-              <div className="flex flex-col gap-3 p-4 rounded-xl border border-cyan-500/30 bg-cyan-500/5 dark:bg-cyan-950/20">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-cyan-500/15 text-cyan-600 dark:text-cyan-400">
-                      <Link2 size={15} />
-                    </div>
-                    <div>
-                      <h4 className="text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
-                        <span>Canvas Node Variable Chaining</span>
-                        <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-cyan-600 dark:text-cyan-400">
-                          {`{{node_id.property}}`}
-                        </span>
-                      </h4>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-                        Pipe real-time responses from upstream API nodes or canvas objects directly into this request.
-                      </p>
-                    </div>
-                  </div>
-
-                  <span className="self-start sm:self-center px-2 py-0.5 rounded-full bg-cyan-500/10 text-[10px] font-semibold text-cyan-600 dark:text-cyan-400 border border-cyan-500/20">
-                    {availableNodeVars.length} Variables Available
-                  </span>
-                </div>
-
-                {availableNodeVars.length > 0 ? (
-                  <div className="flex flex-col gap-3 mt-1">
-                    {/* Search bar for node variables */}
-                    <div className="relative">
-                      <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
-                      <input
-                        type="text"
-                        value={nodeChainingSearchQuery}
-                        onChange={(e) => setNodeChainingSearchQuery(e.target.value)}
-                        placeholder="Search available node outputs (e.g. ip, token, id)..."
-                        className="h-8 w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 pl-8 pr-3 text-xs text-slate-800 dark:text-slate-200 placeholder:text-slate-400 outline-none focus:border-cyan-500"
-                      />
-                    </div>
-
-                    {/* Grouped by Node */}
-                    <div className="flex flex-col gap-2.5 max-h-[340px] overflow-y-auto pr-1">
-                      {groupedNodeVars.map((group) => (
-                        <div
-                          key={group.nodeName}
-                          className="flex flex-col gap-1.5 p-2.5 rounded-lg border border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-900/60 shadow-xs"
-                        >
-                          <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800/60 pb-1.5">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${group.nodeType === 'api'
-                                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                                  : group.nodeType === 'js'
-                                    ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                                    : 'bg-violet-500/15 text-violet-600 dark:text-violet-400'
-                                }`}>
-                                {group.nodeType}
-                              </span>
-                              <span className="text-xs font-bold text-slate-700 dark:text-slate-200 font-mono truncate">
-                                {group.nodeName}
-                              </span>
-                            </div>
-                            {group.status && (
-                              <span className="text-[10px] text-slate-400 shrink-0">
-                                {group.status}
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
-                            {group.vars.map((v) => {
-                              const tokenText = `{{${v.token}}}`;
-                              const isCopied = copiedChainedToken === v.token;
-                              return (
-                                <div
-                                  key={v.token}
-                                  className="flex items-center justify-between gap-1.5 p-1.5 rounded-md border border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 text-[11px] group hover:border-cyan-500/40 transition-colors"
-                                >
-                                  <div className="flex flex-col min-w-0 flex-1">
-                                    <div className="flex items-center gap-1 min-w-0">
-                                      <span className="font-mono font-semibold text-cyan-600 dark:text-cyan-400 truncate text-[11px]" title={tokenText}>
-                                        {tokenText}
-                                      </span>
-                                      {v.isRelative && (
-                                        <span className="px-1 py-px rounded bg-emerald-500/15 text-[8px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider shrink-0" title={`Relative import (in ${v.scope})`}>
-                                          Sibling
-                                        </span>
-                                      )}
-                                    </div>
-                                    <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400 truncate" title={String(v.value)}>
-                                      = {v.preview}
-                                    </span>
-                                  </div>
-
-                                  <div className="flex items-center gap-1 shrink-0">
-                                    <button
-                                      type="button"
-                                      onClick={async () => {
-                                        await navigator.clipboard.writeText(tokenText);
-                                        setCopiedChainedToken(v.token);
-                                        setTimeout(() => setCopiedChainedToken(null), 1500);
-                                      }}
-                                      className={`p-1 rounded transition-colors cursor-pointer ${isCopied
-                                          ? 'bg-emerald-500/15 text-emerald-600'
-                                          : 'text-slate-400 hover:text-cyan-600 dark:hover:text-cyan-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-                                        }`}
-                                      title={`Copy ${tokenText}`}
-                                    >
-                                      {isCopied ? <Check size={12} /> : <Copy size={12} />}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setUrl((prev) => (prev ? `${prev.replace(/\/+$/, '')}/${tokenText}` : tokenText));
-                                      }}
-                                      className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-600 dark:text-cyan-400 transition-colors cursor-pointer"
-                                      title="Append to URL"
-                                    >
-                                      + URL
-                                    </button>
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex flex-col items-center justify-center p-6 text-center rounded-lg border border-dashed border-slate-200 dark:border-slate-800 bg-white/40 dark:bg-slate-900/20">
-                    <Link2 size={24} className="text-slate-400 mb-2" />
-                    <h5 className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      No upstream node responses yet
-                    </h5>
-                    <p className="text-[11px] text-slate-400 max-w-sm mt-1">
-                      Execute any API node on the canvas (such as an IP lookup or Auth login), and its response properties will automatically appear here to chain into this request!
-                    </p>
-                    <div className="mt-3 flex items-center gap-2 text-[10px] font-mono text-cyan-600 dark:text-cyan-400 bg-cyan-500/10 px-2.5 py-1 rounded-md">
-                      <span>Example:</span>
-                      <code>https://ipwhois.app/json/&#123;&#123;ip_node.ip&#125;&#125;</code>
-                    </div>
-                  </div>
-                )}
-              </div>
             </div>
           )}
 
           {/* SETTINGS TAB */}
           {activeTab === 'settings' && (
-            <div className="flex flex-col gap-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {/* Response Parsing Type */}
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Parse Response As</label>
-                  <div
-                    className="flex items-center h-9 rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-800 dark:bg-slate-900 overflow-x-auto scrollbar-none max-w-full"
-                    style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-                  >
+            <div className="flex flex-col gap-3.5">
+              {/* Parse Type & Timeout */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="flex flex-col gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/30 p-3.5">
+                  <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">Parse Response As</label>
+                  <div className="grid grid-cols-4 gap-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 p-0.5">
                     {RESPONSE_TYPES.map((type) => (
                       <button
                         key={type.value}
                         type="button"
                         onClick={() => setResponseType(type.value)}
-                        className={`flex-1 min-w-[62px] px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition-all ${responseType === type.value
-                          ? 'bg-white text-blue-600 shadow-sm dark:bg-slate-800 dark:text-blue-400 font-semibold'
-                          : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
-                          }`}
+                        className={`rounded-md py-1 text-xs font-semibold transition-all cursor-pointer ${
+                          responseType === type.value
+                            ? 'bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-xs'
+                            : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
+                        }`}
                       >
                         {type.label}
                       </button>
                     ))}
                   </div>
-                  <span className="text-[11px] text-slate-400">Controls whether response is auto-detected, parsed as JSON, plain text, or binary blob.</span>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Auto-detect or force JSON, plain text, or binary blob.
+                  </span>
                 </div>
 
-                {/* Timeout */}
-                <div className="flex flex-col gap-1.5">
+                <div className="flex flex-col gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/30 p-3.5">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Request Timeout</label>
-                    {isTimeoutEmpty ? (
-                      <span className="inline-flex items-center gap-1 rounded bg-slate-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
-                        <TimerOff size={11} />
-                        <span>No timeout (infinite)</span>
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 rounded bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-blue-600 dark:text-blue-400">
-                        <Timer size={11} />
-                        <span>{parsedTimeout < 1000 ? `${parsedTimeout}ms` : `${(parsedTimeout / 1000).toFixed(1)}s`}</span>
-                      </span>
-                    )}
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">Timeout (ms)</label>
+                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                      {isTimeoutEmpty ? (
+                        <>
+                          <TimerOff size={11} /> No limit
+                        </>
+                      ) : (
+                        <>
+                          <Timer size={11} className="text-blue-500" />{' '}
+                          {parsedTimeout < 1000 ? `${parsedTimeout}ms` : `${(parsedTimeout / 1000).toFixed(1)}s`}
+                        </>
+                      )}
+                    </span>
                   </div>
-                  <div className="relative">
+                  <div className="flex items-center gap-1.5">
                     <input
                       type="number"
                       min={100}
@@ -3370,49 +2780,50 @@ export function InlineApiEditor({ initialUrl, path, initialTab, onClose }: Inlin
                       step={500}
                       value={timeout}
                       onChange={(e) => setTimeoutVal(e.target.value)}
-                      placeholder="Leave empty for no timeout"
-                      className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 pr-14 font-mono text-xs text-slate-900 outline-none focus:border-blue-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 placeholder:text-slate-400"
+                      placeholder="Empty = ∞ No timeout"
+                      className="h-8 flex-1 min-w-0 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 font-mono text-xs text-slate-900 dark:text-slate-100 outline-none focus:border-blue-500"
                     />
-                    {timeout ? (
-                      <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
-                        <span className="text-xs text-slate-400">ms</span>
-                        <button
-                          type="button"
-                          onClick={() => setTimeoutVal('')}
-                          className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded cursor-pointer"
-                          title="Clear timeout (no timeout)"
-                        >
-                          <X size={12} />
-                        </button>
-                      </div>
-                    ) : (
-                      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-medium text-slate-400 inline-flex items-center gap-1">
-                        <Infinity size={11} className="shrink-0 text-slate-400" />
-                        <span>None</span>
-                      </span>
-                    )}
+                    {[
+                      { label: '5s', val: '5000' },
+                      { label: '30s', val: '30000' },
+                      { label: '∞', val: '' },
+                    ].map((p) => (
+                      <button
+                        key={p.label}
+                        type="button"
+                        onClick={() => setTimeoutVal(p.val)}
+                        className={`h-8 px-2.5 rounded-lg border text-[11px] font-mono font-semibold transition-colors cursor-pointer ${
+                          timeout === p.val
+                            ? 'border-blue-500 bg-blue-500/10 text-blue-600 dark:text-blue-400'
+                            : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-500 hover:border-slate-300 dark:hover:border-slate-700'
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
                   </div>
-                  <p className="text-[11px] text-slate-400">
-                    Leave empty to disable timeout for long LLM streams or slow jobs.
-                  </p>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Leave empty for long LLM streams or slow jobs.
+                  </span>
                 </div>
               </div>
 
-              {/* Show Response As (Canvas view) */}
-              <div className="flex flex-col gap-1.5 border-t border-slate-200 dark:border-slate-800 pt-3">
-                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Canvas Visualization View</label>
+              {/* Canvas Node Output View */}
+              <div className="flex flex-col gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/30 p-3.5">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">Canvas Visualization View</label>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {RESPONSE_VIEWS.map((opt) => (
                     <button
                       key={opt.value}
                       type="button"
                       onClick={() => setView(opt.value)}
-                      className={`flex flex-col items-start p-2.5 rounded-xl border text-left transition-all ${view === opt.value
-                        ? 'border-blue-500/60 bg-blue-500/5 ring-1 ring-blue-500/30'
-                        : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
-                        }`}
+                      className={`flex flex-col items-start rounded-xl border p-2.5 text-left transition-all cursor-pointer ${
+                        view === opt.value
+                          ? 'border-blue-500/70 bg-blue-500/10'
+                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 hover:border-slate-300 dark:hover:border-slate-700'
+                      }`}
                     >
-                      <span className="text-xs font-bold text-slate-800 dark:text-slate-200">{opt.label}</span>
+                      <span className="text-xs font-bold text-slate-800 dark:text-slate-100">{opt.label}</span>
                       <span className="text-[10px] text-slate-500 mt-0.5 leading-snug">{opt.hint}</span>
                     </button>
                   ))}
@@ -3479,214 +2890,21 @@ export function InlineApiEditor({ initialUrl, path, initialTab, onClose }: Inlin
         onSelect={handleSelectFreeApi}
       />
 
-      {/* Import cURL Sub-Modal / Bottom Sheet on Mobile */}
-      {showCurlModal && (
-        <div
-          className="fixed inset-0 z-[10002] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/75 backdrop-blur-md animate-in fade-in duration-200"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) {
-              setShowCurlModal(false);
-              setCurlError(null);
-            }
-          }}
-        >
-          <div
-            role="dialog"
-            aria-label="Import cURL Command"
-            className="flex flex-col w-full max-w-full sm:max-w-xl max-h-[92vh] sm:max-h-[85vh] rounded-t-3xl sm:rounded-2xl border-t border-x border-b-0 sm:border border-slate-200 bg-white text-slate-900 shadow-2xl dark:border-slate-800 dark:bg-[#0b1120] dark:text-slate-100 dark:shadow-black/70 animate-in slide-in-from-bottom-8 sm:slide-in-from-bottom-0 sm:zoom-in-95 duration-200 overflow-hidden"
-          >
-            {/* Mobile Drag Handle */}
-            <div
-              className="flex sm:hidden w-full items-center justify-center pt-2.5 pb-1 shrink-0 cursor-grab active:cursor-grabbing"
-              onClick={() => {
-                setShowCurlModal(false);
-                setCurlError(null);
-              }}
-              title="Close modal"
-            >
-              <div className="h-1.5 w-12 rounded-full bg-slate-300 dark:bg-slate-700/80" />
-            </div>
-
-            {/* Header */}
-            <div className="flex items-center justify-between px-4 sm:px-5 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 shrink-0">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 border border-slate-200 text-slate-700 dark:bg-slate-800/90 dark:border-slate-700/70 dark:text-blue-400">
-                  <Terminal size={15} />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-bold tracking-tight text-slate-900 dark:text-slate-100">
-                      Import cURL Command
-                    </span>
-                    <span className="rounded border border-blue-500/30 bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-blue-600 dark:text-blue-400 hidden xs:inline">
-                      Auto-detect
-                    </span>
-                  </div>
-                  <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                    Paste raw cURL from browser DevTools, Postman, or Swagger
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowCurlModal(false);
-                  setCurlError(null);
-                }}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-200/60 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 transition-colors cursor-pointer"
-                aria-label="Close"
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            {/* Content Area */}
-            <div
-              className="flex flex-col gap-3 p-4 sm:p-5 overflow-y-auto no-scrollbar scrollbar-none"
-              style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-            >
-              {/* Professional Flat Terminal Code Box */}
-              <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-900 dark:bg-[#070b14]">
-                {/* Flat Terminal Header Bar */}
-                <div className="flex items-center justify-between px-3 py-2 border-b border-slate-200 dark:border-slate-800/80 bg-slate-100/70 dark:bg-slate-900/80">
-                  <div className="flex items-center gap-2">
-                    <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700/60 text-slate-700 dark:text-slate-300 font-mono text-[11px] font-medium">
-                      <Terminal size={12} className="text-blue-500 dark:text-blue-400" />
-                      <span>cURL</span>
-                    </div>
-                    <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500 hidden xs:inline">bash · sh</span>
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={handlePasteCurlFromClipboard}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700/70 bg-white dark:bg-slate-800/80 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-[11px] font-medium transition-colors cursor-pointer"
-                      title="Paste from clipboard"
-                    >
-                      <ClipboardPaste size={12} className="text-blue-500 dark:text-blue-400" />
-                      <span>{copiedClipboardHint || 'Paste'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleInsertSampleCurl}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700/70 bg-white dark:bg-slate-800/80 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-[11px] font-medium transition-colors cursor-pointer"
-                      title="Insert sample cURL command"
-                    >
-                      <Code size={12} className="text-amber-500 dark:text-amber-400" />
-                      <span>Sample</span>
-                    </button>
-                    {curlInputText && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCurlInputText('');
-                          setCurlError(null);
-                        }}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700/70 bg-white dark:bg-slate-800/80 hover:bg-rose-50 dark:hover:bg-rose-500/20 text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-300 text-[11px] font-medium transition-colors cursor-pointer"
-                        title="Clear input"
-                      >
-                        <Trash2 size={12} />
-                        <span>Clear</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Textarea */}
-                <textarea
-                  value={curlInputText}
-                  onChange={(e) => {
-                    setCurlInputText(e.target.value);
-                    if (curlError) setCurlError(null);
-                  }}
-                  rows={6}
-                  placeholder={`curl -X POST 'https://api.example.com/v1/users' \\\n  -H 'Authorization: Bearer token' \\\n  -H 'Content-Type: application/json' \\\n  -d '{"name":"John"}'`}
-                  className="w-full resize-none p-3.5 font-mono text-xs leading-relaxed text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-600 bg-transparent outline-none no-scrollbar scrollbar-none selection:bg-blue-500/30"
-                  style={{ scrollbarWidth: 'none' }}
-                  autoFocus
-                  spellCheck={false}
-                />
-              </div>
-
-              {/* Flat Live Preview / Error / Helper Status */}
-              {curlError ? (
-                <div className="flex items-center gap-2 p-2.5 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-400 text-xs font-mono animate-in fade-in">
-                  <AlertCircle size={14} className="shrink-0 text-rose-500 dark:text-rose-400" />
-                  <span className="truncate">{curlError}</span>
-                </div>
-              ) : liveCurlPreview?.valid ? (
-                <div className="flex flex-wrap items-center gap-1.5 p-2 rounded-xl border border-slate-200 dark:border-slate-700/70 bg-slate-50/80 dark:bg-slate-900/60 text-xs animate-in fade-in">
-                  <span className="inline-flex items-center gap-1 font-semibold text-emerald-600 dark:text-emerald-400 text-[11px] pr-1">
-                    <Check size={13} />
-                    Parsed:
-                  </span>
-                  <span className="rounded border border-blue-500/40 bg-blue-500/15 px-2 py-0.5 text-[10px] font-bold font-mono text-blue-600 dark:text-blue-400 uppercase">
-                    {liveCurlPreview.method}
-                  </span>
-                  <span
-                    className="font-mono text-[11px] text-slate-800 dark:text-slate-200 truncate max-w-[200px] sm:max-w-[280px]"
-                    title={liveCurlPreview.url}
-                  >
-                    {liveCurlPreview.url}
-                  </span>
-                  {liveCurlPreview.headersCount > 0 && (
-                    <span className="rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/90 px-1.5 py-0.5 text-[10px] font-mono text-slate-600 dark:text-slate-300">
-                      {liveCurlPreview.headersCount} {liveCurlPreview.headersCount === 1 ? 'header' : 'headers'}
-                    </span>
-                  )}
-                  {liveCurlPreview.hasAuth && (
-                    <span className="rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/90 px-1.5 py-0.5 text-[10px] font-mono text-slate-600 dark:text-slate-300 capitalize">
-                      {liveCurlPreview.authType}
-                    </span>
-                  )}
-                  {liveCurlPreview.bodyType !== 'none' && (
-                    <span className="rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/90 px-1.5 py-0.5 text-[10px] font-mono text-slate-600 dark:text-slate-300 uppercase">
-                      {liveCurlPreview.bodyType}
-                    </span>
-                  )}
-                </div>
-              ) : (
-                <div className="flex items-center gap-2 px-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  <Terminal size={13} className="shrink-0 text-slate-400" />
-                  <span>
-                    Copy cURL from browser DevTools (Network &rarr; Copy as cURL) or Postman and paste here.
-                  </span>
-                </div>
-              )}
-            </div>
-
-            {/* Footer */}
-            <div className="flex items-center justify-between gap-2 px-4 sm:px-5 py-3 pb-6 sm:pb-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 shrink-0">
-              <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 hidden sm:inline">
-                {curlInputText ? `${curlInputText.length} chars · ${curlInputText.split('\n').length} lines` : 'Ready to import'}
-              </span>
-
-              <div className="flex items-center gap-2 w-full sm:w-auto justify-end ml-auto">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowCurlModal(false);
-                    setCurlError(null);
-                  }}
-                  className="h-9 rounded-xl px-3.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={!curlInputText.trim()}
-                  onClick={() => handleImportCurlText(curlInputText)}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 px-4 text-xs font-semibold text-white shadow-sm transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                >
-                  <ArrowRight size={14} />
-                  <span>Parse & Fill</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Import cURL Modal */}
+      <ImportCurlModal
+        isOpen={showCurlModal}
+        curlText={curlInputText}
+        onChangeText={setCurlInputText}
+        curlError={curlError}
+        onClearError={() => setCurlError(null)}
+        livePreview={liveCurlPreview}
+        onImport={handleImportCurlText}
+        onClose={() => {
+          setShowCurlModal(false);
+          setCurlError(null);
+        }}
+        zIndexClass="z-[10002]"
+      />
 
       {/* Insert Image as Base64 Modal for JSON body */}
       <JsonImageBase64Modal

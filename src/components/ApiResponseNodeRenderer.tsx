@@ -13,6 +13,7 @@ import {
   Copy,
   Download,
   File as FileIcon,
+  FileCode,
   FileJson,
   FileText,
   Film,
@@ -623,8 +624,8 @@ export const describeResponse = (data: any, preferredFormat?: string): ResponseI
         kind: 'markdown',
         label: data._isStreaming ? 'Streaming…' : 'Markdown',
         extension: 'md',
-        icon: Sparkles,
-        iconClass: 'bg-purple-500/10 text-purple-500',
+        icon: FileCode,
+        iconClass: 'bg-indigo-500/10 text-indigo-500',
         text,
         size: new Blob([text]).size,
       };
@@ -638,8 +639,8 @@ export const describeResponse = (data: any, preferredFormat?: string): ResponseI
         kind: isMd ? 'markdown' : 'text',
         label: isMd ? 'Markdown' : 'Text',
         extension: isMd ? 'md' : 'txt',
-        icon: isMd ? Sparkles : FileText,
-        iconClass: isMd ? 'bg-purple-500/10 text-purple-500' : 'bg-sky-500/10 text-sky-500',
+        icon: isMd ? FileCode : FileText,
+        iconClass: isMd ? 'bg-indigo-500/10 text-indigo-500' : 'bg-sky-500/10 text-sky-500',
         text,
         size: new Blob([text]).size
       };
@@ -668,8 +669,8 @@ export const describeResponse = (data: any, preferredFormat?: string): ResponseI
       kind: isMd ? 'markdown' : 'text',
       label: isMd ? 'Markdown' : 'Text',
       extension: isMd ? 'md' : 'txt',
-      icon: isMd ? Sparkles : FileText,
-      iconClass: isMd ? 'bg-purple-500/10 text-purple-500' : 'bg-sky-500/10 text-sky-500',
+      icon: isMd ? FileCode : FileText,
+      iconClass: isMd ? 'bg-indigo-500/10 text-indigo-500' : 'bg-sky-500/10 text-sky-500',
       text: data,
       size: new Blob([data]).size,
     };
@@ -880,7 +881,8 @@ export function ApiResponseNodeRenderer({ path, data, width, height }: ApiRespon
   const isDark = appTheme === 'dark';
   const codeTextClass = isFullscreen ? 'text-[13px]' : 'text-[11.5px]';
 
-  const canShowJson = info.kind === 'json' || (() => {
+  const canShowJson = useMemo(() => {
+    if (info.kind === 'json') return true;
     if (!info.text) return false;
     try {
       const parsed = JSON.parse(info.text);
@@ -888,7 +890,7 @@ export function ApiResponseNodeRenderer({ path, data, width, height }: ApiRespon
     } catch {
       return false;
     }
-  })();
+  }, [info.kind, info.text]);
 
   const availableViewModes = useMemo(() => {
     if (info.text === undefined && !hasStreamMarkdown) return [];
@@ -922,31 +924,38 @@ export function ApiResponseNodeRenderer({ path, data, width, height }: ApiRespon
   const header = (
     <div
       // In the canvas the header is the drag handle (the body scrolls and selects text instead)
-      className={`flex shrink-0 items-center justify-between gap-1.5 sm:gap-2 border-b transition-colors duration-150 ${ht.headerBorder} ${ht.headerBg} ${
-        isFullscreen ? 'px-2 py-1.5 sm:px-6 sm:py-3' : 'drag-handle cursor-move px-2 py-1.5 sm:px-3 sm:py-2.5'
+      className={`flex shrink-0 items-center justify-between gap-2 border-b transition-colors duration-150 ${ht.headerBorder} ${ht.headerBg} ${
+        isFullscreen ? 'px-3 py-2 sm:px-5 sm:py-2.5' : 'drag-handle cursor-move px-2.5 py-2 sm:px-3'
       }`}
       title={isFullscreen ? undefined : 'Drag to move'}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2 mr-1">
-        <div className={`flex shrink-0 items-center justify-center rounded-lg ${info.iconClass} ${isFullscreen ? 'h-6.5 w-6.5 sm:h-9 sm:w-9' : 'h-6.5 w-6.5 sm:h-8 sm:w-8'}`}>
-          <Icon size={isFullscreen ? 14 : 14} />
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div className={`flex shrink-0 items-center justify-center rounded-md ${info.iconClass} ${isFullscreen ? 'h-7 w-7' : 'h-6 w-6'}`}>
+          <Icon size={13} />
         </div>
-        <div className="min-w-0 flex-1">
-          <div
-            className={`truncate font-mono font-semibold transition-colors ${ht.titleColor} ${isFullscreen ? 'text-[11.5px] sm:text-sm' : 'text-[11px] sm:text-[12px]'}`}
-            title={fileName}
+        <div className="flex min-w-0 flex-1 items-baseline gap-2">
+          <span
+            className={`truncate font-mono font-semibold transition-colors ${ht.titleColor} ${isFullscreen ? 'text-xs sm:text-[13px]' : 'text-[11.5px]'}`}
+            title={`${fileName}${stats ? ` (${stats})` : ''}`}
             style={isThemedHeader && THEME_FONTS[mdTheme] ? { fontFamily: `'${THEME_FONTS[mdTheme][0]}', monospace` } : undefined}
           >
             {fileName}
-          </div>
-          <div className={`mt-0.5 truncate text-[10px] sm:text-[11px] transition-colors ${ht.subtitleColor} hidden sm:block`}>
-            {stats}
-          </div>
+          </span>
+          {stats && (
+            <span className={`hidden md:inline truncate font-mono text-[10px] transition-colors ${ht.subtitleColor}`}>
+              {stats}
+            </span>
+          )}
         </div>
       </div>
-      <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+
+      <div
+        className="nodrag flex shrink-0 items-center gap-1"
+        onMouseDown={(e) => e.stopPropagation()}
+        onPointerDown={(e) => e.stopPropagation()}
+      >
         {availableViewModes.length > 1 && (
-          <div className={`flex items-center rounded-md p-0.5 text-[9.5px] sm:text-[10px] font-medium shrink-0 transition-colors ${ht.pillContainer}`}>
+          <div className={`flex items-center rounded-md border border-slate-200/70 dark:border-slate-800/90 p-0.5 text-[10px] font-medium shrink-0 transition-colors ${ht.pillContainer}`}>
             {availableViewModes.map((mode) => (
               <button
                 key={mode.id}
@@ -976,24 +985,31 @@ export function ApiResponseNodeRenderer({ path, data, width, height }: ApiRespon
                   ref={ref}
                   type="button"
                   {...props}
-                  className={`flex items-center justify-center gap-1 rounded-md h-6.5 w-6.5 sm:h-7 sm:w-auto px-1 sm:px-2.5 text-[10px] font-semibold transition-all outline-none cursor-pointer ${ht.themeTrigger} ${
-                    isOpen ? 'brightness-95 contrast-105' : ''
-                  }`}
+                  className={`flex items-center justify-center gap-1 rounded-md h-6.5 transition-all outline-none cursor-pointer ${
+                    isFullscreen ? 'px-2 text-[10px] font-semibold' : 'w-6.5'
+                  } ${ht.themeTrigger} ${isOpen ? 'brightness-95 contrast-105' : ''}`}
                   title={`Theme: ${MD_THEME_OPTIONS.find((t) => t.value === mdTheme)?.label || mdTheme}`}
                   aria-label="Markdown theme"
                 >
-                  <Palette size={12} className="shrink-0 opacity-80" />
-                  <span className="hidden sm:inline truncate max-w-[65px] md:max-w-[80px]">
-                    {MD_THEME_OPTIONS.find((t) => t.value === mdTheme)?.label || mdTheme}
-                  </span>
-                  <ChevronDown
-                    size={10}
-                    className={`hidden sm:inline opacity-70 shrink-0 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}
-                  />
+                  <Palette size={12} className="shrink-0 opacity-85" />
+                  {isFullscreen && (
+                    <>
+                      <span className="hidden sm:inline truncate max-w-[80px]">
+                        {MD_THEME_OPTIONS.find((t) => t.value === mdTheme)?.label || mdTheme}
+                      </span>
+                      <ChevronDown
+                        size={10}
+                        className={`hidden sm:inline opacity-70 shrink-0 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`}
+                      />
+                    </>
+                  )}
                 </button>
               )}
             />
           </div>
+        )}
+        {(availableViewModes.length > 1 || (viewMode === 'rendered' && canShowMarkdown)) && (
+          <div className="mx-0.5 h-3.5 w-px bg-slate-200 dark:bg-slate-800 shrink-0" />
         )}
         {info.kind === 'json' && (
           <button onClick={showAsNodes} className={actionClass} title="Show as child nodes" aria-label="Show as child nodes">

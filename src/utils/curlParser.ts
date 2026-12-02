@@ -530,36 +530,55 @@ export function getNestedValue(data: any, path: string): any {
   return current;
 }
 
+export interface CandidatePath {
+  path: string;
+  label: string;
+  preview: string;
+  valueType: 'string' | 'number' | 'boolean' | 'array' | 'object' | 'null';
+}
+
+function formatPreviewValue(val: any): { preview: string; valueType: CandidatePath['valueType'] } {
+  if (val === null) return { preview: 'null', valueType: 'null' };
+  if (typeof val === 'string') {
+    return {
+      preview: val.length > 60 ? val.slice(0, 60) + '…' : val,
+      valueType: 'string',
+    };
+  }
+  if (typeof val === 'number') return { preview: String(val), valueType: 'number' };
+  if (typeof val === 'boolean') return { preview: String(val), valueType: 'boolean' };
+  if (Array.isArray(val)) return { preview: `Array(${val.length})`, valueType: 'array' };
+  if (typeof val === 'object') {
+    const keys = Object.keys(val);
+    return {
+      preview: `{${keys.slice(0, 3).join(', ')}${keys.length > 3 ? '…' : ''}}`,
+      valueType: 'object',
+    };
+  }
+  return { preview: String(val), valueType: 'string' };
+}
+
 /**
  * Discovers candidate extraction paths from a response data object.
- * Identifies common LLM and API output keys with preview values.
+ * Prioritizes common LLM/API output keys, then walks all nested keys & arrays (BFS).
  */
-export function detectCandidatePaths(data: any): { path: string; label: string; preview: string }[] {
+export function detectCandidatePaths(data: any, maxPaths = 1000): CandidatePath[] {
   if (!data || typeof data !== 'object') return [];
 
-  const candidates: { path: string; label: string; preview: string }[] = [];
+  const candidates: CandidatePath[] = [];
   const seen = new Set<string>();
 
-  const addCandidate = (path: string, label: string) => {
-    if (seen.has(path)) return;
-    const val = getNestedValue(data, path);
+  const addCandidate = (path: string, label: string, resolvedVal?: any) => {
+    if (candidates.length >= maxPaths || seen.has(path)) return;
+    const val = resolvedVal !== undefined ? resolvedVal : getNestedValue(data, path);
     if (val !== undefined) {
       seen.add(path);
-      let preview = '';
-      if (typeof val === 'string') {
-        preview = val.length > 50 ? val.slice(0, 50) + '…' : val;
-      } else if (Array.isArray(val)) {
-        preview = `Array(${val.length})`;
-      } else if (typeof val === 'object' && val !== null) {
-        preview = `{${Object.keys(val).slice(0, 3).join(', ')}${Object.keys(val).length > 3 ? '…' : ''}}`;
-      } else {
-        preview = String(val);
-      }
-      candidates.push({ path, label, preview });
+      const { preview, valueType } = formatPreviewValue(val);
+      candidates.push({ path, label, preview, valueType });
     }
   };
 
-  // 1. LLM common paths
+  // 1. LLM common paths (prioritized first so topCandidate stays smart)
   if (data._combinedMessage) {
     addCandidate('_combinedMessage', 'Combined Stream Output');
   }
@@ -568,6 +587,7 @@ export function detectCandidatePaths(data: any): { path: string; label: string; 
   addCandidate('choices[0].message.content', 'OpenAI message content');
   addCandidate('choices[0].delta.content', 'OpenAI stream chunk');
   addCandidate('candidates[0].content.parts[0].text', 'Gemini text');
+  addCandidate('content[0].text', 'Anthropic text');
   addCandidate('output.text', 'Claude / Bedrock text');
 
   if (Array.isArray(data.chunks) && data.chunks.length > 0) {
@@ -579,16 +599,39 @@ export function detectCandidatePaths(data: any): { path: string; label: string; 
     }
   }
 
-  // 2. Generic top-level and 2nd-level keys
-  if (!Array.isArray(data)) {
-    const keys = Object.keys(data);
-    for (const k of keys.slice(0, 10)) {
-      if (k.startsWith('_')) continue;
-      addCandidate(k, `.${k}`);
-      if (data[k] && typeof data[k] === 'object' && !Array.isArray(data[k])) {
-        for (const subKey of Object.keys(data[k]).slice(0, 5)) {
-          if (subKey.startsWith('_')) continue;
-          addCandidate(`${k}.${subKey}`, `.${k}.${subKey}`);
+  // 2. Recursive BFS across all nested keys and array indices
+  const queue: Array<{ value: any; prefix: string; depth: number }> = [{ value: data, prefix: '', depth: 0 }];
+  const MAX_DEPTH = 6;
+  const MAX_ARRAY_SAMPLE = 5;
+
+  while (queue.length > 0 && candidates.length < maxPaths) {
+    const { value, prefix, depth } = queue.shift()!;
+    if (!value || typeof value !== 'object' || depth >= MAX_DEPTH) continue;
+
+    if (Array.isArray(value)) {
+      const limit = Math.min(value.length, MAX_ARRAY_SAMPLE);
+      for (let i = 0; i < limit && candidates.length < maxPaths; i++) {
+        const item = value[i];
+        if (item === undefined) continue;
+        const itemPath = `${prefix}[${i}]`;
+        addCandidate(itemPath, itemPath, item);
+        if (item && typeof item === 'object') {
+          queue.push({ value: item, prefix: itemPath, depth: depth + 1 });
+        }
+      }
+    } else {
+      const keys = Object.keys(value);
+      for (const k of keys) {
+        if (candidates.length >= maxPaths) break;
+        if (depth === 0 && k.startsWith('_')) continue;
+        const propVal = value[k];
+        if (propVal === undefined) continue;
+        const needsBracket = !/^[a-zA-Z_$][a-zA-Z0-9_$-]*$/.test(k);
+        const seg = needsBracket ? `["${k.replace(/"/g, '\\"')}"]` : (prefix ? `.${k}` : k);
+        const fullPath = `${prefix}${seg}`;
+        addCandidate(fullPath, fullPath, propVal);
+        if (propVal && typeof propVal === 'object') {
+          queue.push({ value: propVal, prefix: fullPath, depth: depth + 1 });
         }
       }
     }
