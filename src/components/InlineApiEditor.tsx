@@ -113,7 +113,7 @@ const RESPONSE_TYPES = [
 ] as const;
 
 const RESPONSE_VIEWS = [
-  { value: 'auto', label: 'Auto', hint: 'Nodes for small JSON, a file for large JSON, text and media' },
+  { value: 'auto', label: 'Auto', hint: 'File card by default (switchable to child nodes)' },
   { value: 'nodes', label: 'Child nodes', hint: 'Expand the response into nodes on the canvas' },
   { value: 'file', label: 'File', hint: 'Attach one formatted file node (JSON, text, image, video, audio…)' },
 ] as const;

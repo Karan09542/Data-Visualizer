@@ -16,6 +16,8 @@ import {
 import CustomSelect from './CustomSelect';
 import { PrettierIcon } from './InlineApiEditor';
 import { FreeApiModal } from './FreeApiModal';
+import { ApiClientFullscreenModal, type ApiClientConfig } from './ApiClientFullscreenModal';
+import { useModalBackHandler } from '../utils/modalBackHandler';
 import { ExploreCompassIcon } from './icons';
 import type { FreeApiPreset } from '../constants/freeApis';
 import {
@@ -199,12 +201,15 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
   const [useProxy, setUseProxy] = useState(false);
   const [showErrorPopup, setShowErrorPopup] = useState(false);
   const [showFreeApiModal, setShowFreeApiModal] = useState(false);
+  const [showFullscreenClient, setShowFullscreenClient] = useState(false);
   const [copiedHint, setCopiedHint] = useState<string | null>(null);
   const [showAdvancedDiagnostics, setShowAdvancedDiagnostics] = useState(false);
   const [copiedCurl, setCopiedCurl] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const isUserAbortedRef = useRef<boolean>(false);
+
+  useModalBackHandler(showErrorPopup, () => setShowErrorPopup(false), `api-error-popup-${path}`);
 
   // Manual abort handler for signal aborting
   const handleAbort = useCallback(() => {
@@ -481,7 +486,8 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
     setShowAdvancedDiagnostics(false);
   }, [currentUrl, errorRequestUrl, path, setApiNodeError]);
 
-  const handleFetch = useCallback(async (forceProxy = false) => {
+  const handleFetch = useCallback(async (forceProxy = false, overrideConfig?: ApiClientConfig, overrideUrl?: string) => {
+    const activeConfig = overrideConfig || config;
     // If a request is already running for this node, cancel it first
     if (abortControllerRef.current) {
       try {
@@ -513,10 +519,10 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
     }
 
     const startTime = performance.now();
-    const activeVariables = config.variables;
-    const activeGroup = config.activeVariableGroup;
-    const targetBaseUrl = (localUrl.trim() || currentUrl).trim();
-    if (localUrl.trim() && localUrl.trim() !== url) {
+    const activeVariables = activeConfig.variables;
+    const activeGroup = activeConfig.activeVariableGroup;
+    const targetBaseUrl = (overrideUrl !== undefined ? overrideUrl : (localUrl.trim() || currentUrl)).trim();
+    if (overrideUrl === undefined && localUrl.trim() && localUrl.trim() !== url) {
       updateNodeValue(path, localUrl.trim());
     }
     let resolvedUrl = interpolateVariables(targetBaseUrl, activeVariables, activeGroup, chainingContext);
@@ -544,8 +550,8 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
       // 1. Build Target URL (include query params and auth query param if configured)
       try {
         const parsed = new URL(resolvedUrl, window.location.origin);
-        if (config.params && Array.isArray(config.params)) {
-          for (const p of config.params) {
+        if (activeConfig.params && Array.isArray(activeConfig.params)) {
+          for (const p of activeConfig.params) {
             if (p.enabled !== false && p.key.trim()) {
               const pKey = interpolateVariables(p.key.trim(), activeVariables, activeGroup, chainingContext);
               const pVal = interpolateVariables(p.value, activeVariables, activeGroup, chainingContext);
@@ -555,9 +561,9 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
             }
           }
         }
-        if (config.auth?.type === 'apiKey' && config.auth.apiKeyName && config.auth.apiKeyLocation === 'query') {
-          const authKeyName = interpolateVariables(config.auth.apiKeyName, activeVariables, activeGroup, chainingContext);
-          const authKeyVal = interpolateVariables(config.auth.apiKeyValue || '', activeVariables, activeGroup, chainingContext);
+        if (activeConfig.auth?.type === 'apiKey' && activeConfig.auth.apiKeyName && activeConfig.auth.apiKeyLocation === 'query') {
+          const authKeyName = interpolateVariables(activeConfig.auth.apiKeyName, activeVariables, activeGroup, chainingContext);
+          const authKeyVal = interpolateVariables(activeConfig.auth.apiKeyValue || '', activeVariables, activeGroup, chainingContext);
           parsed.searchParams.set(authKeyName, authKeyVal);
         }
         resolvedUrl = parsed.toString();
@@ -581,12 +587,12 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
 
       // 2. Assemble Request Headers
       const reqHeaders: Record<string, string> = {};
-      if (config.responseType === 'json') {
+      if (activeConfig.responseType === 'json') {
         reqHeaders['Accept'] = 'application/json';
       }
 
-      if (config.headers && Array.isArray(config.headers)) {
-        for (const h of config.headers) {
+      if (activeConfig.headers && Array.isArray(activeConfig.headers)) {
+        for (const h of activeConfig.headers) {
           if (h.enabled !== false && h.key.trim()) {
             const hKey = interpolateVariables(h.key.trim(), activeVariables, activeGroup, chainingContext);
             const hVal = interpolateVariables(h.value, activeVariables, activeGroup, chainingContext);
@@ -595,50 +601,52 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
         }
       }
 
-      if (config.auth) {
-        if (config.auth.type === 'bearer' && config.auth.bearerToken) {
-          const token = interpolateVariables(config.auth.bearerToken, activeVariables, activeGroup, chainingContext);
+      if (activeConfig.auth) {
+        if (activeConfig.auth.type === 'bearer' && activeConfig.auth.bearerToken) {
+          const token = interpolateVariables(activeConfig.auth.bearerToken, activeVariables, activeGroup, chainingContext);
           reqHeaders['Authorization'] = `Bearer ${token}`;
-        } else if (config.auth.type === 'basic' && (config.auth.basicUsername || config.auth.basicPassword)) {
+        } else if (activeConfig.auth.type === 'basic' && (activeConfig.auth.basicUsername || activeConfig.auth.basicPassword)) {
           try {
-            const u = interpolateVariables(config.auth.basicUsername || '', activeVariables, activeGroup, chainingContext);
-            const p = interpolateVariables(config.auth.basicPassword || '', activeVariables, activeGroup, chainingContext);
+            const u = interpolateVariables(activeConfig.auth.basicUsername || '', activeVariables, activeGroup, chainingContext);
+            const p = interpolateVariables(activeConfig.auth.basicPassword || '', activeVariables, activeGroup, chainingContext);
             const creds = btoa(`${u}:${p}`);
             reqHeaders['Authorization'] = `Basic ${creds}`;
           } catch { }
-        } else if (config.auth.type === 'apiKey' && config.auth.apiKeyName && config.auth.apiKeyLocation !== 'query') {
-          const aKeyName = interpolateVariables(config.auth.apiKeyName, activeVariables, activeGroup, chainingContext);
-          const aKeyVal = interpolateVariables(config.auth.apiKeyValue || '', activeVariables, activeGroup, chainingContext);
+        } else if (activeConfig.auth.type === 'apiKey' && activeConfig.auth.apiKeyName && activeConfig.auth.apiKeyLocation !== 'query') {
+          const aKeyName = interpolateVariables(activeConfig.auth.apiKeyName, activeVariables, activeGroup, chainingContext);
+          const aKeyVal = interpolateVariables(activeConfig.auth.apiKeyValue || '', activeVariables, activeGroup, chainingContext);
           reqHeaders[aKeyName] = aKeyVal;
         }
       }
 
       // 3. Assemble Request Body
       let reqBody: any = undefined;
-      const methodUpper = (config.method || 'GET').toUpperCase();
-      if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(methodUpper) && config.body) {
-        if (config.body.type === 'json') {
+      const methodUpper = (activeConfig.method || 'GET').toUpperCase();
+      if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(methodUpper) && activeConfig.body) {
+        if (activeConfig.body.type === 'json') {
           if (!reqHeaders['Content-Type'] && !reqHeaders['content-type']) {
             reqHeaders['Content-Type'] = 'application/json';
           }
-          const rawSource = (showInlineBody && localBodyText !== undefined) ? localBodyText : (config.body.rawJson || '');
+          const rawSource = overrideConfig !== undefined
+            ? (activeConfig.body.rawJson || '')
+            : ((showInlineBody && localBodyText !== undefined) ? localBodyText : (activeConfig.body.rawJson || ''));
           let jsonContent = interpolateJsonString(rawSource, activeVariables, activeGroup, chainingContext);
-          if (typeof config.streamEnabled === 'boolean') {
+          if (typeof activeConfig.streamEnabled === 'boolean') {
             try {
               const parsed = JSON.parse(jsonContent);
               if (parsed && typeof parsed === 'object') {
-                parsed.stream = config.streamEnabled;
+                parsed.stream = activeConfig.streamEnabled;
                 jsonContent = JSON.stringify(parsed, null, 2);
               }
             } catch { }
           }
           reqBody = jsonContent;
-        } else if (config.body.type === 'x-www-form-urlencoded' && config.body.urlEncoded) {
+        } else if (activeConfig.body.type === 'x-www-form-urlencoded' && activeConfig.body.urlEncoded) {
           if (!reqHeaders['Content-Type'] && !reqHeaders['content-type']) {
             reqHeaders['Content-Type'] = 'application/x-www-form-urlencoded';
           }
           const usp = new URLSearchParams();
-          for (const item of config.body.urlEncoded) {
+          for (const item of activeConfig.body.urlEncoded) {
             if (item.enabled !== false && item.key.trim()) {
               const k = interpolateVariables(item.key.trim(), activeVariables, activeGroup, chainingContext);
               const v = interpolateVariables(item.value, activeVariables, activeGroup, chainingContext);
@@ -646,9 +654,9 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
             }
           }
           reqBody = usp.toString();
-        } else if (config.body.type === 'formData' && config.body.formData) {
+        } else if (activeConfig.body.type === 'formData' && activeConfig.body.formData) {
           const fd = new FormData();
-          for (const item of config.body.formData) {
+          for (const item of activeConfig.body.formData) {
             if (item.enabled !== false && item.key.trim()) {
               const k = interpolateVariables(item.key.trim(), activeVariables, activeGroup, chainingContext);
               if (item.type === 'file' && item.fileData) {
@@ -666,25 +674,25 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
           reqBody = fd;
           delete reqHeaders['Content-Type'];
           delete reqHeaders['content-type'];
-        } else if (config.body.type === 'raw' && config.body.rawText) {
+        } else if (activeConfig.body.type === 'raw' && activeConfig.body.rawText) {
           if (!reqHeaders['Content-Type'] && !reqHeaders['content-type']) {
             reqHeaders['Content-Type'] = 'text/plain';
           }
-          reqBody = interpolateVariables(config.body.rawText, activeVariables, activeGroup, chainingContext);
+          reqBody = interpolateVariables(activeConfig.body.rawText, activeVariables, activeGroup, chainingContext);
         }
       }
 
       // Only schedule timeout if explicitly configured and greater than 0
       // If empty or <= 0, do NOT apply any timeout (allows indefinite streaming or long tasks)
-      if (typeof config.timeout === 'number' && config.timeout > 0) {
+      if (typeof activeConfig.timeout === 'number' && activeConfig.timeout > 0) {
         timeoutId = setTimeout(() => {
           isUserAbortedRef.current = false;
           controller.abort();
-        }, config.timeout);
+        }, activeConfig.timeout);
       }
 
       const res = await fetch(targetUrl, {
-        method: config.method,
+        method: activeConfig.method,
         headers: Object.keys(reqHeaders).length > 0 ? reqHeaders : undefined,
         body: reqBody,
         signal: controller.signal
@@ -729,7 +737,7 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
         } else if (res.status === 405) {
           type = 'Method Not Allowed';
           const allowHdr = res.headers.get('allow') || 'POST';
-          userMessage = `The server rejected ${config.method} with 405 Method Not Allowed.\nThis endpoint requires ${allowHdr}.\n\nClick "Switch to ${allowHdr} & Retry" to update the method automatically.`;
+          userMessage = `The server rejected ${activeConfig.method} with 405 Method Not Allowed.\nThis endpoint requires ${allowHdr}.\n\nClick "Switch to ${allowHdr} & Retry" to update the method automatically.`;
         } else if (res.status >= 500) {
           type = 'Server Error';
           userMessage = 'The server encountered an unexpected condition.';
@@ -756,14 +764,14 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
       }
 
       const contentType = res.headers.get('content-type') || '';
-      const isPdf = contentType.includes('application/pdf') || (config.responseType === 'auto' && currentUrl.match(/\.pdf(\?.*)?$/i));
+      const isPdf = contentType.includes('application/pdf') || (activeConfig.responseType === 'auto' && targetBaseUrl.match(/\.pdf(\?.*)?$/i));
       const isImage = contentType.includes('image/');
       const isAudio = contentType.includes('audio/');
       const isVideo = contentType.includes('video/');
-      const isModel = contentType.includes('model/') || (config.responseType === 'auto' && currentUrl.match(/\.(glb|gltf|obj)(\?.*)?$/i));
+      const isModel = contentType.includes('model/') || (activeConfig.responseType === 'auto' && targetBaseUrl.match(/\.(glb|gltf|obj)(\?.*)?$/i));
       const hasMedia = isPdf || isImage || isAudio || isVideo || isModel;
 
-      if (config.responseType === 'blob' || (config.responseType === 'auto' && hasMedia)) {
+      if (activeConfig.responseType === 'blob' || (activeConfig.responseType === 'auto' && hasMedia)) {
         const blob = await res.blob();
         dataSize = blob.size;
         if (isPdf) {
@@ -784,7 +792,7 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
         } else {
           data = { _blobSize: blob.size, type: contentType };
         }
-      } else if (config.streamEnabled === true && res.body) {
+      } else if (activeConfig.streamEnabled === true && res.body) {
         // Active stream consumer for real-time streaming chunks
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
@@ -869,7 +877,7 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
         } : {
           _rawText: streamAccumulated,
         });
-      } else if (config.responseType === 'json' || (config.responseType === 'auto' && contentType.includes('application/json'))) {
+      } else if (activeConfig.responseType === 'json' || (activeConfig.responseType === 'auto' && contentType.includes('application/json'))) {
         const text = await res.text();
         if (!dataSize) dataSize = new Blob([text]).size;
         try {
@@ -892,7 +900,7 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
                 chunks: parsedChunks,
               };
             } catch {
-              if (config.responseType === 'json') {
+              if (activeConfig.responseType === 'json') {
                 throw {
                   isDiagnostic: true,
                   type: 'JSON Parse Error',
@@ -905,7 +913,7 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
                 data = { _rawText: text };
               }
             }
-          } else if (config.responseType === 'json') {
+          } else if (activeConfig.responseType === 'json') {
             throw {
               isDiagnostic: true,
               type: 'JSON Parse Error',
@@ -921,7 +929,7 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
       } else {
         const text = await res.text();
         if (!dataSize) dataSize = new Blob([text]).size;
-        if (config.responseType === 'auto') {
+        if (activeConfig.responseType === 'auto') {
           try {
             data = JSON.parse(text);
           } catch {
@@ -946,8 +954,8 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
     } catch (e: any) {
       const duration = Math.round(performance.now() - startTime);
       const baseRequestInfo = {
-        url: currentUrl,
-        method: config.method,
+        url: targetBaseUrl,
+        method: activeConfig.method,
         proxyUsed: shouldProxy
       };
 
@@ -985,7 +993,7 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
             type: 'Timeout',
             code: 'TIMEOUT',
             message: 'Request exceeded timeout limit.',
-            userMessage: `Request exceeded timeout limit${config.timeout ? ` (${formatTimeout(config.timeout)})` : ''}.`,
+            userMessage: `Request exceeded timeout limit${activeConfig.timeout ? ` (${formatTimeout(activeConfig.timeout)})` : ''}.`,
             timestamp: new Date().toISOString(),
             requestInfo: baseRequestInfo
           });
@@ -993,7 +1001,7 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
         return;
       } else if (!forceProxy && !isLocalTarget && (e.message?.includes('Failed to fetch') || e.message?.includes('NetworkError'))) {
         // Likely CORS error on public endpoint, retry with proxy.
-        handleFetch(true);
+        handleFetch(true, activeConfig, targetBaseUrl);
         return;
       } else {
         setApiNodeMeta(path, {
@@ -1234,6 +1242,22 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
     setShowAdvancedDiagnostics(false);
   };
 
+  const handleSyncFullscreenDraft = useCallback(
+    (nextUrl: string, nextConfig: ApiClientConfig) => {
+      setApiNodeConfig(path, nextConfig);
+      if (nextUrl && nextUrl !== url) {
+        void updateNodeValue(path, nextUrl);
+      }
+      if (!isUrlFocused) {
+        setLocalUrl(nextUrl);
+      }
+      if (inlineApiEditor && inlineApiEditor.path === path) {
+        setInlineApiEditor({ ...inlineApiEditor, url: nextUrl });
+      }
+    },
+    [inlineApiEditor, isUrlFocused, path, setApiNodeConfig, setInlineApiEditor, updateNodeValue, url]
+  );
+
   const statusContent = (
     <>
       <span className={`h-2 w-2 shrink-0 rounded-full ${statusMeta.dotClass}`} />
@@ -1246,9 +1270,9 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
     <div className="flex h-full w-full min-w-0 pointer-events-auto">
       <div
         ref={cardRef}
-        className={`relative flex h-full min-h-[128px] w-full max-w-[340px] flex-col overflow-hidden rounded-xl border bg-white text-slate-900 shadow-sm transition-colors dark:bg-[#0f172a] dark:text-slate-100 ${isEditing
+        className={`relative flex h-full min-h-[128px] w-full max-w-[340px] flex-col overflow-hidden rounded-xl border bg-white text-slate-900 shadow-sm transition-colors dark:bg-[#0b1120] dark:text-slate-100 ${isEditing || showFullscreenClient
           ? 'border-blue-500/60 ring-2 ring-blue-500/20'
-          : 'border-slate-200 dark:border-slate-800'
+          : 'border-slate-200/90 dark:border-slate-800/90'
           }`}
       >
         {/* Header */}
@@ -1517,34 +1541,48 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
             </div>
           </div>
 
-          <div className="flex items-center gap-0.5">
+          <div className="flex items-center gap-0.5 shrink-0">
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 setShowFreeApiModal(true);
               }}
-              className={`${iconButtonClass} hover:bg-indigo-500/10 dark:hover:bg-indigo-500/20 transition-all hover:scale-110 active:scale-95`}
+              className={`${iconButtonClass} hover:bg-indigo-500/10 dark:hover:bg-indigo-500/20 transition-all hover:scale-105 active:scale-95 cursor-pointer`}
               title="Explore famous free APIs (IP, Weather, Mock data, etc.)"
               aria-label="Explore Free APIs"
             >
-              <ExploreCompassIcon size={16} />
+              <ExploreCompassIcon size={15} />
             </button>
             <button
+              type="button"
               onClick={handleCopyCurl}
-              className={iconButtonClass}
+              className={`${iconButtonClass} cursor-pointer`}
               title={copiedCurl ? "Copied cURL command!" : "Copy as cURL command"}
               aria-label="Copy cURL"
             >
               {copiedCurl ? <Check size={13} className="text-emerald-500" /> : <Copy size={13} />}
             </button>
             <button
+              type="button"
               onClick={openEditor}
-              className={`${iconButtonClass} ${isEditing ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400' : ''}`}
+              className={`${iconButtonClass} cursor-pointer ${isEditing ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400' : ''}`}
               title="Edit request"
               aria-label="Edit request"
             >
-              <Pencil size={14} />
+              <Pencil size={13} />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowFullscreenClient(true);
+              }}
+              className={`${iconButtonClass} hover:bg-blue-500/10 hover:text-blue-600 dark:hover:bg-blue-500/15 dark:hover:text-blue-400 cursor-pointer`}
+              title="Open Fullscreen API Client"
+              aria-label="Open Fullscreen API Client"
+            >
+              <Maximize2 size={13} />
             </button>
           </div>
         </div>
@@ -2244,6 +2282,29 @@ export function ApiNodeRenderer({ url, path, nodeId, nodeX, nodeY, nodeWidth }: 
           isOpen={showFreeApiModal}
           onClose={() => setShowFreeApiModal(false)}
           onSelect={handleSelectFreeApi}
+        />
+
+        <ApiClientFullscreenModal
+          isOpen={showFullscreenClient}
+          onClose={() => setShowFullscreenClient(false)}
+          path={path}
+          currentUrl={localUrl || currentUrl}
+          config={config}
+          meta={meta}
+          error={error || null}
+          isLoading={Boolean(isLoading)}
+          hasData={hasData}
+          responseData={apiNodeResponses[path]}
+          useProxy={useProxy}
+          isLocalEndpoint={isLocalEndpoint}
+          suggestedFixedUrl={suggestedFixedUrl}
+          suggestedMethod={suggestedMethod}
+          onSendRequest={(forceProxy, overrideCfg, overrideUrl) =>
+            handleFetch(forceProxy, overrideCfg, overrideUrl)
+          }
+          onAbort={handleAbort}
+          onClearData={clearData}
+          onSyncDraft={handleSyncFullscreenDraft}
         />
       </div>
     </div>

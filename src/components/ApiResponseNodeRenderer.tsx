@@ -523,9 +523,9 @@ interface ApiResponseNodeRendererProps {
   height: number;
 }
 
-type ResponseKind = 'json' | 'text' | 'markdown' | 'image' | 'video' | 'audio' | 'pdf' | 'model' | 'binary';
+export type ResponseKind = 'json' | 'text' | 'markdown' | 'image' | 'video' | 'audio' | 'pdf' | 'model' | 'binary';
 
-type ResponseInfo = {
+export type ResponseInfo = {
   kind: ResponseKind;
   label: string;
   extension: string;
@@ -540,13 +540,13 @@ type ResponseInfo = {
 };
 
 /** Lines rendered per "page" so very large responses stay responsive */
-const LINES_PER_PAGE = 600;
+export const LINES_PER_PAGE = 600;
 const MIN_WIDTH = 280;
 const MIN_HEIGHT = 180;
 const MAX_WIDTH = 1600;
 const MAX_HEIGHT = 1400;
 
-const formatBytes = (bytes?: number) => {
+export const formatBytes = (bytes?: number) => {
   if (bytes === undefined || !Number.isFinite(bytes)) return '';
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -565,12 +565,12 @@ const extensionFromMime = (mime: string | undefined, fallback: string) => {
   return subtype.replace(/[^a-z0-9]/gi, '') || fallback;
 };
 
-const looksLikeMarkdown = (text: string): boolean => {
+export const looksLikeMarkdown = (text: string): boolean => {
   if (!text || text.length < 5) return false;
   return /(^#{1,6}\s|\*\*[\s\S]+?\*\*|```|^\s*[-*+]\s|^\s*\d+\.\s|^\s*>\s|\|[\s\S]+?\|)/m.test(text);
 };
 
-const describeResponse = (data: any, preferredFormat?: string): ResponseInfo => {
+export const describeResponse = (data: any, preferredFormat?: string): ResponseInfo => {
   if (data && typeof data === 'object' && !Array.isArray(data)) {
     const mimeType: string | undefined = typeof data.type === 'string' ? data.type : undefined;
     const size: number | undefined = typeof data.size === 'number' ? data.size : undefined;

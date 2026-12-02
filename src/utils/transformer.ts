@@ -12,42 +12,16 @@ export type TreeNode = {
 
 export type ApiResponseView = 'auto' | 'nodes' | 'file';
 
-/** Responses bigger than this many JSON entries show as a file in "auto" mode */
-const AUTO_FILE_ENTRY_LIMIT = 150;
-
 const MEDIA_RESPONSE_KEYS = ['_imageUrl', '_videoUrl', '_audioUrl', '_pdfUrl', '_modelUrl', '_blobSize', '_rawText'];
 
 /** Whether an API response is media/text/binary rather than structured JSON */
 export const isNonJsonApiResponse = (data: any) =>
   !!data && typeof data === 'object' && !Array.isArray(data) && MEDIA_RESPONSE_KEYS.some((key) => key in data);
 
-/** Counts JSON entries, stopping as soon as the limit is passed */
-const exceedsEntryLimit = (data: any, limit: number) => {
-  let count = 0;
-  const stack = [data];
-  while (stack.length) {
-    const value = stack.pop();
-    if (value === null || typeof value !== 'object') continue;
-    const children = Array.isArray(value) ? value : Object.values(value);
-    count += children.length;
-    if (count > limit) return true;
-    for (const child of children) {
-      if (child !== null && typeof child === 'object') stack.push(child);
-    }
-  }
-  return false;
-};
-
-/** Decides how a fetched response is attached to its API node */
-export const resolveApiResponseView = (data: any, view: ApiResponseView = 'auto'): 'nodes' | 'file' => {
-  if (view === 'nodes' || view === 'file') return view;
-  if (data === null || typeof data !== 'object') return 'nodes';
-  if (isNonJsonApiResponse(data)) return 'file';
-  // Empty arrays and empty objects have no key-value pairs or child elements to expand into tree nodes.
-  // In 'auto' mode, display them directly in the dedicated API response card with full JSON inspectability.
-  if (Array.isArray(data) && data.length === 0) return 'file';
-  if (typeof data === 'object' && Object.keys(data).length === 0) return 'file';
-  return exceedsEntryLimit(data, AUTO_FILE_ENTRY_LIMIT) ? 'file' : 'nodes';
+/** Decides how a fetched response is attached to its API node (defaults to file card) */
+export const resolveApiResponseView = (_data: any, view: ApiResponseView = 'auto'): 'nodes' | 'file' => {
+  if (view === 'nodes') return 'nodes';
+  return 'file';
 };
 
 export const transformToTree = (
