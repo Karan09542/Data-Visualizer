@@ -2474,14 +2474,14 @@ export function InlineApiEditor({ initialUrl, path, initialTab, onClose }: Inlin
               </div>
 
               {/* Filter & Add Variable */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full" style={{ scrollbarWidth: 'none' }}>
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full pb-0.5 sm:pb-0" style={{ scrollbarWidth: 'none' }}>
                   {availableGroups.map((grp) => (
                     <button
                       key={grp}
                       type="button"
                       onClick={() => setSelectedGroupFilter(grp)}
-                      className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                         selectedGroupFilter.toLowerCase() === grp.toLowerCase()
                           ? 'bg-blue-600 text-white'
                           : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800'
@@ -2492,7 +2492,7 @@ export function InlineApiEditor({ initialUrl, path, initialTab, onClose }: Inlin
                   ))}
                   {showAddGroupInput ? (
                     <form
-                      className="inline-flex items-center gap-1"
+                      className="inline-flex items-center gap-1 shrink-0"
                       onSubmit={(e) => {
                         e.preventDefault();
                         const clean = newGroupNameInput.trim();
@@ -2527,15 +2527,26 @@ export function InlineApiEditor({ initialUrl, path, initialTab, onClose }: Inlin
                         placeholder="Group name"
                         className="h-7 w-24 rounded-md border border-blue-500 bg-white dark:bg-slate-950 px-2 text-[11px] outline-none"
                       />
-                      <button type="submit" className="rounded-md bg-blue-600 px-2 py-1 text-[10px] font-bold text-white cursor-pointer">
+                      <button type="submit" className="h-7 rounded-md bg-blue-600 px-2 text-[10px] font-bold text-white cursor-pointer">
                         Add
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowAddGroupInput(false);
+                          setNewGroupNameInput('');
+                        }}
+                        className="h-7 px-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                        aria-label="Cancel add group"
+                      >
+                        <X size={12} />
                       </button>
                     </form>
                   ) : (
                     <button
                       type="button"
                       onClick={() => setShowAddGroupInput(true)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 px-2 py-1 text-[11px] font-medium text-slate-500 hover:text-blue-600 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 px-2 py-1 text-[11px] font-medium text-slate-500 hover:text-blue-600 whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <Folder size={11} />
                       <span>+ Group</span>
@@ -2543,15 +2554,15 @@ export function InlineApiEditor({ initialUrl, path, initialTab, onClose }: Inlin
                   )}
                 </div>
 
-                <div className="flex items-center gap-2 ml-auto">
-                  <div className="relative">
+                <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
+                  <div className="relative flex-1 sm:flex-initial">
                     <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
                     <input
                       type="text"
                       value={variableSearchQuery}
                       onChange={(e) => setVariableSearchQuery(e.target.value)}
                       placeholder="Filter vars..."
-                      className="h-7 w-32 sm:w-40 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 pl-7 pr-2 text-xs outline-none focus:border-blue-500"
+                      className="h-7.5 w-full sm:w-40 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 pl-7 pr-2 text-xs outline-none focus:border-blue-500"
                     />
                   </div>
                   <button
@@ -2569,7 +2580,7 @@ export function InlineApiEditor({ initialUrl, path, initialTab, onClose }: Inlin
                         },
                       ]);
                     }}
-                    className="inline-flex h-7 items-center gap-1 rounded-lg bg-blue-600 px-2.5 text-xs font-semibold text-white hover:bg-blue-500 cursor-pointer"
+                    className="inline-flex h-7.5 shrink-0 items-center gap-1 rounded-lg bg-blue-600 px-2.5 text-xs font-semibold text-white hover:bg-blue-500 cursor-pointer"
                   >
                     <Plus size={12} /> Add Var
                   </button>

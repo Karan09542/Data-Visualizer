@@ -78,6 +78,7 @@ import {
   ListOrdered,
   Loader2,
   Lock,
+  Maximize2,
   Minimize2,
   Music,
   PanelBottom,
@@ -514,6 +515,13 @@ export function ApiClientFullscreenModal({
   const [copiedHint, setCopiedHint] = useState<string | null>(null);
   const [showDiagStack, setShowDiagStack] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
+  const [responseExpanded, setResponseExpanded] = useState(false);
+
+  useModalBackHandler(
+    isOpen && responseExpanded,
+    () => setResponseExpanded(false),
+    'api-fullscreen-response-expand'
+  );
 
   const workbenchRef = useRef<HTMLDivElement>(null);
 
@@ -2047,20 +2055,22 @@ export function ApiClientFullscreenModal({
         )}
 
         {requestTab === 'variables' && (
-          <div className="flex flex-col gap-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 p-3">
-              <div className="flex items-center gap-2">
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400">
+          <div className="flex flex-col gap-3.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 p-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400">
                   <Braces size={15} />
                 </div>
-                <div>
-                  <div className="text-xs font-bold text-slate-800 dark:text-slate-100">Environment & Variables</div>
-                  <div className="text-[11px] text-slate-500">Use <code className="text-blue-600 dark:text-blue-400">{`{{key}}`}</code> anywhere in URL, Headers, Auth, or Body</div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-slate-800 dark:text-slate-100">Environment &amp; Variables</div>
+                  <div className="text-[11px] text-slate-500 truncate">
+                    Use <code className="text-blue-600 dark:text-blue-400">{`{{key}}`}</code> anywhere in URL, Headers, Auth, or Body
+                  </div>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center justify-between sm:justify-end gap-2 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-200/70 dark:border-slate-800/70 shrink-0">
                 <span className="text-[11px] font-semibold text-slate-500">Active scope:</span>
-                <div className="min-w-[120px]">
+                <div className="min-w-[130px]">
                   <CustomSelect
                     value={activeVariableGroup}
                     onChange={(val) => setActiveVariableGroup(val)}
@@ -2071,14 +2081,14 @@ export function ApiClientFullscreenModal({
             </div>
 
             {/* Filter & Add Variable */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full" style={{ scrollbarWidth: 'none' }}>
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full pb-0.5 sm:pb-0" style={{ scrollbarWidth: 'none' }}>
                 {availableGroups.map((grp) => (
                   <button
                     key={grp}
                     type="button"
                     onClick={() => setSelectedVarGroupFilter(grp)}
-                    className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                       selectedVarGroupFilter === grp
                         ? 'bg-blue-600 text-white'
                         : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-800'
@@ -2089,7 +2099,7 @@ export function ApiClientFullscreenModal({
                 ))}
                 {showAddGroupInput ? (
                   <form
-                    className="inline-flex items-center gap-1"
+                    className="inline-flex items-center gap-1 shrink-0"
                     onSubmit={(e) => {
                       e.preventDefault();
                       const clean = newGroupName.trim();
@@ -2115,18 +2125,35 @@ export function ApiClientFullscreenModal({
                       autoFocus
                       value={newGroupName}
                       onChange={(e) => setNewGroupName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          setShowAddGroupInput(false);
+                          setNewGroupName('');
+                        }
+                      }}
                       placeholder="Group name"
                       className="h-7 w-24 rounded-md border border-blue-500 bg-white dark:bg-slate-950 px-2 text-[11px] outline-none"
                     />
-                    <button type="submit" className="rounded-md bg-blue-600 px-2 py-1 text-[10px] font-bold text-white cursor-pointer">
+                    <button type="submit" className="h-7 rounded-md bg-blue-600 px-2 text-[10px] font-bold text-white cursor-pointer">
                       Add
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAddGroupInput(false);
+                        setNewGroupName('');
+                      }}
+                      className="h-7 px-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                      aria-label="Cancel add group"
+                    >
+                      <X size={12} />
                     </button>
                   </form>
                 ) : (
                   <button
                     type="button"
                     onClick={() => setShowAddGroupInput(true)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 px-2 py-1 text-[11px] font-medium text-slate-500 hover:text-blue-600 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 px-2 py-1 text-[11px] font-medium text-slate-500 hover:text-blue-600 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Folder size={11} />
                     <span>+ Group</span>
@@ -2134,15 +2161,15 @@ export function ApiClientFullscreenModal({
                 )}
               </div>
 
-              <div className="flex items-center gap-2 ml-auto">
-                <div className="relative">
+              <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
+                <div className="relative flex-1 sm:flex-initial">
                   <Search size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
                   <input
                     type="text"
                     value={variableSearch}
                     onChange={(e) => setVariableSearch(e.target.value)}
                     placeholder="Filter vars..."
-                    className="h-7 w-32 sm:w-40 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 pl-7 pr-2 text-xs outline-none focus:border-blue-500"
+                    className="h-7.5 w-full sm:w-40 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 pl-7 pr-2 text-xs outline-none focus:border-blue-500"
                   />
                 </div>
                 <button
@@ -2160,7 +2187,7 @@ export function ApiClientFullscreenModal({
                       },
                     ]);
                   }}
-                  className="inline-flex h-7 items-center gap-1 rounded-lg bg-blue-600 px-2.5 text-xs font-semibold text-white hover:bg-blue-500 cursor-pointer"
+                  className="inline-flex h-7.5 shrink-0 items-center gap-1 rounded-lg bg-blue-600 px-2.5 text-xs font-semibold text-white hover:bg-blue-500 cursor-pointer"
                 >
                   <Plus size={12} /> Add Var
                 </button>
@@ -2575,6 +2602,19 @@ export function ApiClientFullscreenModal({
                 title="Download response"
               >
                 <Download size={13} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setResponseExpanded((p) => !p)}
+                className={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
+                  responseExpanded
+                    ? 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
+                    : 'text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200'
+                }`}
+                title={responseExpanded ? 'Exit fullscreen response' : 'Fullscreen response'}
+                aria-label={responseExpanded ? 'Exit fullscreen response' : 'Fullscreen response'}
+              >
+                {responseExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
               </button>
               {hasData && (
                 <button
@@ -3428,11 +3468,15 @@ export function ApiClientFullscreenModal({
 
         {/* Response Pane */}
         <div
-          className={`min-h-0 min-w-0 flex-col overflow-hidden ${
-            mobilePane === 'response' ? 'flex flex-1' : 'hidden'
-          } ${
-            responseDock === null ? 'lg:hidden' : 'lg:flex lg:flex-1'
-          } ${isDraggingSplit ? 'pointer-events-none select-none' : ''}`}
+          className={
+            responseExpanded
+              ? 'fixed inset-0 z-[10010] flex flex-col bg-white dark:bg-[#0b1120] overflow-hidden'
+              : `min-h-0 min-w-0 flex-col overflow-hidden ${
+                  mobilePane === 'response' ? 'flex flex-1' : 'hidden'
+                } ${
+                  responseDock === null ? 'lg:hidden' : 'lg:flex lg:flex-1'
+                } ${isDraggingSplit ? 'pointer-events-none select-none' : ''}`
+          }
         >
           {renderResponsePane()}
         </div>
