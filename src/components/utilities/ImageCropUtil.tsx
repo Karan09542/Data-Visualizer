@@ -1899,26 +1899,31 @@ export function ImageCropUtil() {
             )}
           </div>
 
-          {/* ── Fixed Bottom Actions in Sidebar: Copy PNG & Download ── */}
-          <div className="p-3 bg-slate-950 border-t border-slate-800 flex items-center gap-2 shrink-0">
+          {/* ── Fixed Bottom Actions in Sidebar ── */}
+          <div className="p-3 bg-slate-950 border-t border-slate-800/90 flex items-center gap-2 shrink-0">
             <button
+              type="button"
               onClick={copyAsPng}
-              className={`flex-1 py-2 px-3 rounded-xl border text-xs font-bold transition-all flex items-center justify-center gap-1.5 shadow-sm active:scale-95 ${copyFeedback
-                ? "bg-emerald-500 text-white border-emerald-500"
-                : "bg-slate-900 hover:bg-slate-800 text-white border-slate-700 hover:border-slate-600"
-                }`}
+              title="Copy cropped image as PNG"
+              className={`h-9 flex-1 min-w-0 px-2.5 rounded-lg border text-xs font-semibold whitespace-nowrap transition-all flex items-center justify-center gap-1.5 active:scale-95 cursor-pointer ${
+                copyFeedback
+                  ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/40"
+                  : "bg-slate-900 hover:bg-slate-800 text-slate-200 border-slate-700/80 hover:border-slate-600"
+              }`}
             >
-              {copyFeedback ? <Check size={14} /> : <Copy size={14} />}
-              <span>{copyFeedback ? "Copied PNG!" : "Copy PNG"}</span>
+              {copyFeedback ? <Check size={13} className="shrink-0" /> : <Copy size={13} className="shrink-0 text-slate-400" />}
+              <span>{copyFeedback ? "Copied!" : "Copy"}</span>
             </button>
 
             <button
+              type="button"
               onClick={downloadCroppedImage}
               disabled={isExporting}
-              className="flex-1 py-2 px-3 rounded-xl bg-gradient-to-r from-teal-500 to-cyan-500 hover:from-teal-400 hover:to-cyan-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-1.5 shadow-md shadow-teal-500/10 active:scale-95 transition-all disabled:opacity-50"
+              title={`Download as ${exportFormat.toUpperCase()}`}
+              className="h-9 flex-1 min-w-0 px-2.5 rounded-lg border border-slate-700/80 bg-slate-900 hover:bg-slate-800 hover:border-slate-600 text-slate-200 font-semibold text-xs whitespace-nowrap flex items-center justify-center gap-1.5 active:scale-95 transition-all disabled:opacity-50 cursor-pointer"
             >
-              <Download size={14} />
-              <span>{isExporting ? "Saving..." : `Download ${exportFormat.toUpperCase()}`}</span>
+              <Download size={13} className="shrink-0 text-teal-400" />
+              <span>{isExporting ? "Saving…" : exportFormat.toUpperCase()}</span>
             </button>
 
             <AddToCanvasButton
@@ -1930,7 +1935,8 @@ export function ImageCropUtil() {
                 return blob && { blob, name: `${imageName}-cropped` };
               }}
               label="Canvas"
-              className="flex-1 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition-all disabled:opacity-50"
+              iconSize={13}
+              className="h-9 flex-1 min-w-0 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold text-xs whitespace-nowrap flex items-center justify-center gap-1.5 active:scale-95 transition-all disabled:opacity-50 cursor-pointer"
             />
           </div>
         </div>

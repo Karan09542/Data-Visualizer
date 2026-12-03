@@ -516,6 +516,7 @@ export function ApiClientFullscreenModal({
   const [showDiagStack, setShowDiagStack] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [responseExpanded, setResponseExpanded] = useState(false);
+  const [isUrlFocused, setIsUrlFocused] = useState(false);
 
   useModalBackHandler(
     isOpen && responseExpanded,
@@ -3181,7 +3182,7 @@ export function ApiClientFullscreenModal({
       <div className="flex flex-col gap-2 border-b border-slate-200 dark:border-slate-800/90 bg-slate-50/90 dark:bg-[#090e1a] px-3 sm:px-4 py-2.5 shrink-0">
         <div className="flex items-center gap-1.5 sm:gap-2">
           {/* Method Select */}
-          <div className="shrink-0 w-[82px] sm:w-[106px]">
+          <div className={`shrink-0 w-[82px] sm:w-[106px] ${isUrlFocused ? 'hidden sm:block' : ''}`}>
             <CustomSelect
               value={method}
               onChange={(val) => setMethod(val)}
@@ -3213,6 +3214,8 @@ export function ApiClientFullscreenModal({
               type="text"
               value={url}
               onChange={(e) => handleUrlInputChange(e.target.value)}
+              onFocus={() => setIsUrlFocused(true)}
+              onBlur={() => setIsUrlFocused(false)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && url.trim()) triggerSend();
               }}
@@ -3224,6 +3227,7 @@ export function ApiClientFullscreenModal({
               {availableNodeVars.length > 0 && (
                 <button
                   type="button"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => setShowChainedDropdown((p) => !p)}
                   className={`p-1 rounded-md cursor-pointer transition-colors ${
                     showChainedDropdown
@@ -3238,6 +3242,7 @@ export function ApiClientFullscreenModal({
               {url && (
                 <button
                   type="button"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => handleUrlInputChange('')}
                   className="p-1 rounded-md text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
                   title="Clear URL"
@@ -3281,7 +3286,7 @@ export function ApiClientFullscreenModal({
             type="button"
             onClick={() => setForceProxyMode((p) => !p)}
             disabled={isLocalEndpoint}
-            className={`inline-flex h-9 w-9 sm:w-auto sm:px-2.5 items-center justify-center gap-1.5 rounded-lg border text-xs font-semibold transition-all shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+            className={`${isUrlFocused ? 'hidden sm:inline-flex' : 'inline-flex'} h-9 w-9 sm:w-auto sm:px-2.5 items-center justify-center gap-1.5 rounded-lg border text-xs font-semibold transition-all shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
               forceProxyMode && !isLocalEndpoint
                 ? 'border-orange-500/40 bg-orange-500/10 text-orange-600 dark:text-orange-400'
                 : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0f172a] text-slate-600 dark:text-slate-300 hover:border-slate-300'
