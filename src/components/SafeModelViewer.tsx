@@ -43,6 +43,10 @@ interface ViewerSettings {
   shadow: number;
   /** Auto-rotate speed, degrees per second. */
   spinSpeed: number;
+  /** Dynamic mesh size percentage (10..100). 100 preserves original geometry. */
+  meshDetail: number;
+  /** Drop preview quality while dragging/touching and restore full quality on release. */
+  adaptiveQuality: boolean;
 }
 
 interface ModelStats {
@@ -53,6 +57,15 @@ interface ModelStats {
   textures: number;
   animations: string[];
   size: { x: number; y: number; z: number } | null;
+}
+
+interface CachedMeshEntry {
+  mesh: any;
+  originalGeo: any;
+  originalTris: number;
+  reducedGeo: any | null;
+  reducedRatio: number;
+  proxyGeo: any | null;
 }
 
 const SETTINGS_KEY = "safe-model-viewer-settings";
@@ -66,12 +79,32 @@ const DEFAULTS: ViewerSettings = {
   exposure: 1,
   shadow: 1,
   spinSpeed: 30,
+  meshDetail: 100,
+  adaptiveQuality: false,
 };
+
+const MESH_PRESETS = [
+  { value: 100, label: "Original", hint: "Full original mesh (100%)" },
+  { value: 50, label: "50%", hint: "Balanced mesh size (50%)" },
+  { value: 25, label: "25% Fast", hint: "Lag-free mobile & desktop view (25%)" },
+  { value: 10, label: "10% Ultra", hint: "Ultra-light mesh for huge 256MB+ models (10%)" },
+] as const;
 
 const loadSettings = (): ViewerSettings => {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    return raw ? { ...DEFAULTS, ...JSON.parse(raw) } : DEFAULTS;
+    if (!raw) return DEFAULTS;
+    const parsed = JSON.parse(raw);
+    const meshDetailRaw = Number(parsed.meshDetail);
+    const meshDetail = Number.isFinite(meshDetailRaw)
+      ? Math.max(10, Math.min(100, Math.round(meshDetailRaw / 5) * 5))
+      : DEFAULTS.meshDetail;
+    return {
+      ...DEFAULTS,
+      ...parsed,
+      meshDetail,
+      adaptiveQuality: typeof parsed.adaptiveQuality === "boolean" ? parsed.adaptiveQuality : DEFAULTS.adaptiveQuality,
+    };
   } catch {
     return DEFAULTS;
   }
@@ -115,11 +148,41 @@ const BG_CLASS: Record<BgPreset, string> = {
 
 const ModelViewerTag = "model-viewer" as any;
 
+/** Walks the element and prototype chain to find a private symbol property on model-viewer. */
+function symbolProp(obj: any, desc: string): any | null {
+  let cur = obj;
+  while (cur) {
+    const sym = Object.getOwnPropertySymbols(cur).find((s) => s.description === desc);
+    if (sym) return obj[sym];
+    cur = Object.getPrototypeOf(cur);
+  }
+  return null;
+}
+
 /** model-viewer keeps its three.js scene under a private symbol; reach it without copying the lib. */
 function sceneOf(mv: any): any | null {
-  if (!mv) return null;
-  const sym = Object.getOwnPropertySymbols(mv).find((s) => s.description === "scene");
-  return sym ? mv[sym] : null;
+  return mv ? symbolProp(mv, "scene") : null;
+}
+
+function rendererOf(mv: any): any | null {
+  return mv ? symbolProp(mv, "renderer") : null;
+}
+
+function geoTriCount(g: any): number {
+  const pos = g?.attributes?.position;
+  return pos ? Math.floor((g.index ? g.index.count : pos.count) / 3) : 0;
+}
+
+function disposeCachedGeometries(entries: CachedMeshEntry[]) {
+  for (const entry of entries) {
+    if (entry.mesh && entry.mesh.geometry !== entry.originalGeo) {
+      entry.mesh.geometry = entry.originalGeo;
+    }
+    entry.reducedGeo?.dispose?.();
+    entry.proxyGeo?.dispose?.();
+    entry.reducedGeo = null;
+    entry.proxyGeo = null;
+  }
 }
 
 function eachMesh(root: any, fn: (mesh: any) => void) {
@@ -227,12 +290,38 @@ export function SafeModelViewer({
   const [panel, setPanel] = useState<"settings" | "info" | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [stats, setStats] = useState<ModelStats | null>(null);
+  const [origStats, setOrigStats] = useState<ModelStats | null>(null);
   const [animPlaying, setAnimPlaying] = useState(true);
   const [animName, setAnimName] = useState<string>("");
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [shot, setShot] = useState(false);
+  const [modelRevision, setModelRevision] = useState(0);
+  const [meshOptimizing, setMeshOptimizing] = useState(false);
+  const [interactingLowQ, setInteractingLowQ] = useState(false);
+
+  const meshCacheRef = useRef<CachedMeshEntry[]>([]);
+  const isInteractingRef = useRef(false);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
 
   const update = useCallback((patch: Partial<ViewerSettings>) => setSettings((s) => ({ ...s, ...patch })), []);
+
+  const applyActiveGeometries = useCallback((lowQ: boolean) => {
+    const entries = meshCacheRef.current;
+    if (!entries.length) return;
+    const s = settingsRef.current;
+    for (const entry of entries) {
+      if (!entry.mesh) continue;
+      let target = entry.reducedGeo ?? entry.originalGeo;
+      if (lowQ && s.adaptiveQuality && entry.proxyGeo && !(entry.reducedGeo && s.meshDetail <= 18)) {
+        target = entry.proxyGeo;
+      }
+      if (entry.mesh.geometry !== target) {
+        entry.mesh.geometry = target;
+      }
+    }
+    sceneOf(mv)?.queueRender?.();
+  }, [mv]);
 
   // Settings are remembered for the full viewer only.
   useEffect(() => {
@@ -247,10 +336,16 @@ export function SafeModelViewer({
   // The model's address: stored assets are read from IndexedDB.
   useEffect(() => {
     let active = true;
+    disposeCachedGeometries(meshCacheRef.current);
+    meshCacheRef.current = [];
     setError(null);
     setModelLoaded(false);
     setProgress(0);
     setStats(null);
+    setOrigStats(null);
+    setMeshOptimizing(false);
+    setInteractingLowQ(false);
+    isInteractingRef.current = false;
     if (src && (src.startsWith("img_") || src.startsWith("thumb_"))) {
       resolveAssetUrl(src)
         .then((url) => active && setResolvedUrl(url))
@@ -262,6 +357,13 @@ export function SafeModelViewer({
       active = false;
     };
   }, [src]);
+
+  useEffect(() => {
+    return () => {
+      disposeCachedGeometries(meshCacheRef.current);
+      meshCacheRef.current = [];
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -281,10 +383,32 @@ export function SafeModelViewer({
     if (!mv) return;
     const onProgress = (e: any) => setProgress(e.detail?.totalProgress ?? 0);
     const onLoad = () => {
+      disposeCachedGeometries(meshCacheRef.current);
+      meshCacheRef.current = [];
+
+      const scene = sceneOf(mv);
+      if (scene?._model) {
+        const entries: CachedMeshEntry[] = [];
+        eachMesh(scene._model, (m) => {
+          if (m.userData?.noHit || !m.geometry) return;
+          entries.push({
+            mesh: m,
+            originalGeo: m.geometry,
+            originalTris: geoTriCount(m.geometry),
+            reducedGeo: null,
+            reducedRatio: 1,
+            proxyGeo: null,
+          });
+        });
+        meshCacheRef.current = entries;
+      }
+
       setModelLoaded(true);
       setProgress(1);
+      setModelRevision((n) => n + 1);
       if (showControls) {
         const s = readStats(mv);
+        setOrigStats(s);
         setStats(s);
         if (s.animations.length) {
           setAnimName((n) => (n && s.animations.includes(n) ? n : s.animations[0]));
@@ -306,6 +430,269 @@ export function SafeModelViewer({
       mv.removeEventListener("error", onError);
     };
   }, [mv, showControls]);
+
+  // Dynamic mesh reduction & interaction proxy generation (only runs when enabled).
+  useEffect(() => {
+    if (!showControls || !mv || !modelLoaded) return;
+    const entries = meshCacheRef.current;
+    if (!entries.length) return;
+
+    const targetRatio = settings.meshDetail / 100;
+    const needReduction = settings.meshDetail < 100;
+    const needProxy = settings.adaptiveQuality;
+
+    // Immediately restore original geometries if 100% was selected and clean up reduced caches.
+    if (!needReduction) {
+      let changed = false;
+      for (const entry of entries) {
+        if (entry.reducedGeo) {
+          if (entry.mesh.geometry === entry.reducedGeo) {
+            entry.mesh.geometry = entry.originalGeo;
+            changed = true;
+          }
+          entry.reducedGeo.dispose?.();
+          entry.reducedGeo = null;
+          entry.reducedRatio = 1;
+        }
+      }
+      if (changed) {
+        applyActiveGeometries(isInteractingRef.current);
+        setStats(readStats(mv));
+      }
+    }
+
+    if (!needProxy) {
+      for (const entry of entries) {
+        if (entry.proxyGeo) {
+          if (entry.mesh.geometry === entry.proxyGeo) {
+            entry.mesh.geometry = entry.reducedGeo ?? entry.originalGeo;
+          }
+          entry.proxyGeo.dispose?.();
+          entry.proxyGeo = null;
+        }
+      }
+    }
+
+    const workNeeded =
+      (needReduction && entries.some((e) => e.originalTris > 250 && e.reducedRatio !== targetRatio)) ||
+      (needProxy && entries.some((e) => e.originalTris > 1500 && !e.proxyGeo));
+
+    if (!workNeeded) {
+      setMeshOptimizing(false);
+      return;
+    }
+
+    const cancelToken = { cancelled: false };
+    const delayMs = needReduction ? 90 : 0;
+
+    const timer = window.setTimeout(async () => {
+      if (cancelToken.cancelled) return;
+      setMeshOptimizing(true);
+      try {
+        const { decimateBufferGeometry } = await import("../utils/meshDecimator");
+        if (cancelToken.cancelled) return;
+
+        for (const entry of entries) {
+          if (cancelToken.cancelled) break;
+
+          if (needReduction && entry.originalTris > 250 && entry.reducedRatio !== targetRatio) {
+            const nextReduced = await decimateBufferGeometry(entry.originalGeo, {
+              ratio: targetRatio,
+              signal: cancelToken,
+            });
+            if (cancelToken.cancelled) {
+              nextReduced?.dispose?.();
+              break;
+            }
+            const prevReduced = entry.reducedGeo;
+            entry.reducedGeo = nextReduced;
+            entry.reducedRatio = targetRatio;
+            if (!isInteractingRef.current || !needProxy) {
+              entry.mesh.geometry = nextReduced ?? entry.originalGeo;
+              sceneOf(mv)?.queueRender?.();
+            }
+            if (prevReduced && prevReduced !== nextReduced) prevReduced.dispose?.();
+          }
+
+          if (needProxy && entry.originalTris > 1500 && !entry.proxyGeo) {
+            // Target ~15% triangles capped around ~30K tris per heavy mesh for fast interaction.
+            const proxyRatio = Math.min(0.18, Math.max(0.04, 30_000 / entry.originalTris));
+            const nextProxy = await decimateBufferGeometry(entry.originalGeo, {
+              ratio: proxyRatio,
+              minTriangles: 1500,
+              signal: cancelToken,
+            });
+            if (cancelToken.cancelled) {
+              nextProxy?.dispose?.();
+              break;
+            }
+            entry.proxyGeo = nextProxy;
+            if (isInteractingRef.current) applyActiveGeometries(true);
+          }
+        }
+
+        if (!cancelToken.cancelled) {
+          applyActiveGeometries(isInteractingRef.current);
+          setStats(readStats(mv));
+        }
+      } finally {
+        if (!cancelToken.cancelled) setMeshOptimizing(false);
+      }
+    }, delayMs);
+
+    return () => {
+      cancelToken.cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [showControls, mv, modelLoaded, modelRevision, settings.meshDetail, settings.adaptiveQuality, applyActiveGeometries]);
+
+  // Adaptive low-quality preview while interacting (mouse, touch, pinch, wheel, keys),
+  // restoring full configured quality as soon as interaction ends.
+  useEffect(() => {
+    if (!showControls || !mv || !modelLoaded || !settings.adaptiveQuality) {
+      if (isInteractingRef.current) {
+        isInteractingRef.current = false;
+        setInteractingLowQ(false);
+        applyActiveGeometries(false);
+      }
+      return;
+    }
+
+    const activePointers = new Set<number>();
+    let exitTimer: number | null = null;
+    let lockRaf: number | null = null;
+    let lastPointerUpAt = 0;
+    let savedLastStep: number | null = null;
+
+    const lockLowScaleFrame = () => {
+      if (!isInteractingRef.current) {
+        lockRaf = null;
+        return;
+      }
+      const renderer = rendererOf(mv);
+      const scene = sceneOf(mv);
+      if (renderer && scene) {
+        if (savedLastStep === null) savedLastStep = renderer.lastStep ?? 3;
+        renderer.minScale = 0.25;
+        renderer.avgFrameDuration = 50; // Keep within Renderer [40..60ms] hysteresis deadband
+        if (renderer.scaleStep < 5) renderer.scaleStep = 5; // 0.31x pixel scale
+      }
+      lockRaf = window.requestAnimationFrame(lockLowScaleFrame);
+    };
+
+    const enterLowQuality = () => {
+      if (exitTimer !== null) {
+        window.clearTimeout(exitTimer);
+        exitTimer = null;
+      }
+      if (!isInteractingRef.current) {
+        isInteractingRef.current = true;
+        setInteractingLowQ(true);
+        applyActiveGeometries(true);
+
+        const renderer = rendererOf(mv);
+        const scene = sceneOf(mv);
+        if (renderer && scene) {
+          if (savedLastStep === null) savedLastStep = renderer.lastStep ?? 3;
+          renderer.minScale = 0.25;
+          renderer.scaleStep = 5;
+          renderer.avgFrameDuration = 50;
+          scene.scaleStep = 5;
+          renderer.rescaleCanvas?.(scene);
+          scene.queueRender?.();
+        }
+        if (lockRaf === null) lockRaf = window.requestAnimationFrame(lockLowScaleFrame);
+      }
+    };
+
+    const exitLowQualityNow = () => {
+      if (exitTimer !== null) {
+        window.clearTimeout(exitTimer);
+        exitTimer = null;
+      }
+      if (lockRaf !== null) {
+        window.cancelAnimationFrame(lockRaf);
+        lockRaf = null;
+      }
+      if (!isInteractingRef.current) return;
+      isInteractingRef.current = false;
+      setInteractingLowQ(false);
+      applyActiveGeometries(false);
+
+      const renderer = rendererOf(mv);
+      const scene = sceneOf(mv);
+      if (renderer && scene) {
+        if (savedLastStep !== null) {
+          renderer.lastStep = savedLastStep;
+          savedLastStep = null;
+        }
+        renderer.scaleStep = 0;
+        renderer.avgFrameDuration = 40;
+        scene.scaleStep = 0;
+        renderer.rescaleCanvas?.(scene);
+        scene.queueRender?.();
+      }
+    };
+
+    const scheduleExit = (ms: number) => {
+      if (exitTimer !== null) window.clearTimeout(exitTimer);
+      exitTimer = window.setTimeout(() => {
+        if (activePointers.size === 0) exitLowQualityNow();
+      }, ms);
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      activePointers.add(e.pointerId);
+      enterLowQuality();
+    };
+
+    const onPointerUpOrCancel = (e: PointerEvent) => {
+      if (!activePointers.delete(e.pointerId) && activePointers.size === 0) return;
+      if (activePointers.size === 0) {
+        lastPointerUpAt = performance.now();
+        scheduleExit(90);
+      }
+    };
+
+    const onWheel = () => {
+      enterLowQuality();
+      if (activePointers.size === 0) scheduleExit(200);
+    };
+
+    const onCameraChange = (e: any) => {
+      if (e.detail?.source !== "user-interaction") return;
+      if (activePointers.size > 0) {
+        enterLowQuality();
+        return;
+      }
+      // Do not keep blurring during inertial coasting right after user releases touch/mouse.
+      if (performance.now() - lastPointerUpAt < 450) return;
+      enterLowQuality();
+      scheduleExit(200);
+    };
+
+    const onWindowBlur = () => {
+      activePointers.clear();
+      exitLowQualityNow();
+    };
+
+    mv.addEventListener("pointerdown", onPointerDown);
+    mv.addEventListener("wheel", onWheel, { passive: true });
+    mv.addEventListener("camera-change", onCameraChange);
+    window.addEventListener("pointerup", onPointerUpOrCancel);
+    window.addEventListener("pointercancel", onPointerUpOrCancel);
+    window.addEventListener("blur", onWindowBlur);
+
+    return () => {
+      mv.removeEventListener("pointerdown", onPointerDown);
+      mv.removeEventListener("wheel", onWheel);
+      mv.removeEventListener("camera-change", onCameraChange);
+      window.removeEventListener("pointerup", onPointerUpOrCancel);
+      window.removeEventListener("pointercancel", onPointerUpOrCancel);
+      window.removeEventListener("blur", onWindowBlur);
+      exitLowQualityNow();
+    };
+  }, [showControls, mv, modelLoaded, settings.adaptiveQuality, applyActiveGeometries]);
 
   // Wireframe straight on the three.js materials, again whenever a model loads.
   useEffect(() => {
@@ -417,7 +804,7 @@ export function SafeModelViewer({
       camera-controls={cameraControls ? "" : undefined}
       interaction-prompt="none"
       environment-image={showControls ? env || undefined : "neutral"}
-      shadow-intensity={String(showControls ? settings.shadow : 1)}
+      shadow-intensity={String(showControls ? (interactingLowQ ? 0 : settings.shadow) : 1)}
       exposure={String(showControls ? settings.exposure : 1)}
       autoplay={stats?.animations.length ? "" : undefined}
       style={{ width: "100%", height: "100%", background: "transparent", outline: "none", ...(showControls ? null : style) }}
@@ -510,6 +897,14 @@ export function SafeModelViewer({
 
       {viewer}
       {loadingOverlay}
+
+      {/* Status pill for active low-quality interaction or async mesh decimation */}
+      {(interactingLowQ || meshOptimizing) && modelLoaded && (
+        <div className="absolute top-3 left-3 z-40 pointer-events-none h-6 px-2.5 rounded-full bg-slate-950/75 border border-white/10 text-[10px] text-slate-300 inline-flex items-center gap-1.5 backdrop-blur-md">
+          {meshOptimizing && <span className="w-2.5 h-2.5 border border-indigo-400 border-t-transparent rounded-full animate-spin" />}
+          <span>{meshOptimizing ? "Optimizing mesh…" : "Fast preview"}</span>
+        </div>
+      )}
 
       {/* Screenshot saved */}
       {shot && (
@@ -610,6 +1005,51 @@ export function SafeModelViewer({
                 {toggleRow("Grid", settings.showGrid, () => update({ showGrid: !settings.showGrid }), "G")}
               </div>
 
+              <div className="pt-3 border-t border-white/[0.06] space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] text-slate-400">Mesh size</p>
+                  <span className="text-[10px] tabular-nums text-slate-300">
+                    {meshOptimizing
+                      ? "Reducing…"
+                      : settings.meshDetail < 100 && stats
+                        ? `${settings.meshDetail}% · ${fmt(stats.triangles)} tris`
+                        : "Original (100%)"}
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-1">
+                  {MESH_PRESETS.map((preset) => {
+                    const active = settings.meshDetail === preset.value;
+                    return (
+                      <button
+                        key={preset.value}
+                        onClick={() => update({ meshDetail: preset.value })}
+                        title={preset.hint}
+                        aria-pressed={active}
+                        className={`h-7 px-1 rounded-lg text-[10px] font-medium transition-colors truncate ${
+                          active
+                            ? "bg-indigo-500 text-white"
+                            : "bg-white/[0.05] text-slate-300 hover:bg-white/[0.1]"
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {slider("Detail", settings.meshDetail, 10, 100, 5, (v) => update({ meshDetail: v }), `${settings.meshDetail}%`)}
+                <div className="pt-0.5">
+                  {toggleRow(
+                    "Low quality on move",
+                    settings.adaptiveQuality,
+                    () => update({ adaptiveQuality: !settings.adaptiveQuality }),
+                    "Auto"
+                  )}
+                  <p className="text-[10px] text-slate-500 leading-snug">
+                    Uses a fast low-detail preview while dragging or touching, then restores full quality on release.
+                  </p>
+                </div>
+              </div>
+
               {hasAnims && stats!.animations.length > 1 && (
                 <div>
                   <p className="text-[11px] text-slate-400 mb-2">Animation</p>
@@ -639,16 +1079,23 @@ export function SafeModelViewer({
               {stats ? (
                 <div className="grid grid-cols-2 gap-1.5">
                   {[
-                    ["Triangles", fmt(stats.triangles)],
+                    [
+                      "Triangles",
+                      fmt(stats.triangles),
+                      origStats && stats.triangles < origStats.triangles ? `of ${fmt(origStats.triangles)}` : undefined,
+                    ],
                     ["Vertices", fmt(stats.vertices)],
                     ["Meshes", fmt(stats.meshes)],
                     ["Materials", fmt(stats.materials)],
                     ["Textures", fmt(stats.textures)],
                     ["Animations", stats.animations.length ? String(stats.animations.length) : "None"],
-                  ].map(([k, v]) => (
+                  ].map(([k, v, sub]) => (
                     <div key={k} className="rounded-lg bg-white/[0.04] px-2.5 py-2">
                       <p className="text-[10px] text-slate-500">{k}</p>
-                      <p className="text-sm font-semibold tabular-nums">{v}</p>
+                      <p className="text-sm font-semibold tabular-nums">
+                        {v}
+                        {sub && <span className="ml-1 text-[10px] font-normal text-slate-400">{sub}</span>}
+                      </p>
                     </div>
                   ))}
                   {stats.size && (
