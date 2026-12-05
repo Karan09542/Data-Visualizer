@@ -41,6 +41,8 @@ interface ViewerSettings {
   isWireframe: boolean;
   exposure: number;
   shadow: number;
+  /** Whether the model auto-rotates (Spin toggle). */
+  autoRotate: boolean;
   /** Auto-rotate speed, degrees per second. */
   spinSpeed: number;
   /** Dynamic mesh size percentage (10..100). 100 preserves original geometry. */
@@ -69,6 +71,7 @@ interface CachedMeshEntry {
 }
 
 const SETTINGS_KEY = "safe-model-viewer-settings";
+const SETTINGS_EVENT = "safe-model-viewer-settings-changed";
 const DEFAULTS: ViewerSettings = {
   bgPreset: "transparent",
   bgColor: "#1e293b",
@@ -78,6 +81,7 @@ const DEFAULTS: ViewerSettings = {
   isWireframe: false,
   exposure: 1,
   shadow: 1,
+  autoRotate: true,
   spinSpeed: 30,
   meshDetail: 100,
   adaptiveQuality: false,
@@ -90,10 +94,10 @@ const MESH_PRESETS = [
   { value: 10, label: "10% Ultra", hint: "Ultra-light mesh for huge 256MB+ models (10%)" },
 ] as const;
 
-const loadSettings = (): ViewerSettings => {
+const loadSettings = (fallbackAutoRotate = DEFAULTS.autoRotate): ViewerSettings => {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return DEFAULTS;
+    if (!raw) return { ...DEFAULTS, autoRotate: fallbackAutoRotate };
     const parsed = JSON.parse(raw);
     const meshDetailRaw = Number(parsed.meshDetail);
     const meshDetail = Number.isFinite(meshDetailRaw)
@@ -102,11 +106,12 @@ const loadSettings = (): ViewerSettings => {
     return {
       ...DEFAULTS,
       ...parsed,
+      autoRotate: typeof parsed.autoRotate === "boolean" ? parsed.autoRotate : fallbackAutoRotate,
       meshDetail,
       adaptiveQuality: typeof parsed.adaptiveQuality === "boolean" ? parsed.adaptiveQuality : DEFAULTS.adaptiveQuality,
     };
   } catch {
-    return DEFAULTS;
+    return { ...DEFAULTS, autoRotate: fallbackAutoRotate };
   }
 };
 
@@ -285,8 +290,8 @@ export function SafeModelViewer({
   const [mv, setMv] = useState<any>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const [settings, setSettings] = useState<ViewerSettings>(() => (showControls ? loadSettings() : DEFAULTS));
-  const [isRotating, setIsRotating] = useState(initialAutoRotate ?? true);
+  const [settings, setSettings] = useState<ViewerSettings>(() => loadSettings(initialAutoRotate ?? DEFAULTS.autoRotate));
+  const isRotating = (initialAutoRotate !== false) && settings.autoRotate;
   const [panel, setPanel] = useState<"settings" | "info" | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [stats, setStats] = useState<ModelStats | null>(null);
@@ -323,15 +328,42 @@ export function SafeModelViewer({
     sceneOf(mv)?.queueRender?.();
   }, [mv]);
 
-  // Settings are remembered for the full viewer only.
+  // Settings are saved by the full viewer and broadcast so preview nodes reflect Spin state live.
   useEffect(() => {
     if (!showControls) return;
     try {
       localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      window.dispatchEvent(new CustomEvent(SETTINGS_EVENT, { detail: settings }));
     } catch {
       /* storage full or blocked */
     }
   }, [settings, showControls]);
+
+  // Keep embedded preview nodes (and multi-tab/multi-viewer instances) in sync with persisted Spin settings.
+  useEffect(() => {
+    if (showControls) return;
+    const onSettingsChanged = (e: Event) => {
+      const next = (e as CustomEvent<ViewerSettings>).detail;
+      if (next) {
+        setSettings((prev) => ({
+          ...prev,
+          autoRotate: typeof next.autoRotate === "boolean" ? next.autoRotate : prev.autoRotate,
+          spinSpeed: typeof next.spinSpeed === "number" ? next.spinSpeed : prev.spinSpeed,
+        }));
+      }
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== SETTINGS_KEY) return;
+      const loaded = loadSettings(initialAutoRotate ?? DEFAULTS.autoRotate);
+      setSettings((prev) => ({ ...prev, autoRotate: loaded.autoRotate, spinSpeed: loaded.spinSpeed }));
+    };
+    window.addEventListener(SETTINGS_EVENT, onSettingsChanged);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(SETTINGS_EVENT, onSettingsChanged);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [showControls, initialAutoRotate]);
 
   // The model's address: stored assets are read from IndexedDB.
   useEffect(() => {
@@ -757,7 +789,7 @@ export function SafeModelViewer({
     else if (k === "g") update({ showGrid: !settings.showGrid });
     else if (k === "w") update({ isWireframe: !settings.isWireframe });
     else if (k === "f" && canFullscreen) toggleFullscreen();
-    else if (k === " ") setIsRotating((v) => !v);
+    else if (k === " ") update({ autoRotate: !settings.autoRotate });
     else if (k === "escape" && panel && !document.querySelector('[role="listbox"]')) setPanel(null);
     else return;
     e.preventDefault();
@@ -800,7 +832,7 @@ export function SafeModelViewer({
       // Embedded previews load as they come near the screen; the full viewer straight away.
       loading={showControls ? "eager" : "lazy"}
       auto-rotate={isRotating ? "" : undefined}
-      rotation-per-second={`${showControls ? settings.spinSpeed : 30}deg`}
+      rotation-per-second={`${settings.spinSpeed}deg`}
       camera-controls={cameraControls ? "" : undefined}
       interaction-prompt="none"
       environment-image={showControls ? env || undefined : "neutral"}
@@ -1139,7 +1171,7 @@ export function SafeModelViewer({
         }`}
         onPointerDown={(e) => e.stopPropagation()}
       >
-        <button onClick={() => setIsRotating((v) => !v)} className={btn(isRotating)} title="Spin (Space)" aria-label="Spin" aria-pressed={isRotating}>
+        <button onClick={() => update({ autoRotate: !settings.autoRotate })} className={btn(isRotating)} title="Spin (Space)" aria-label="Spin" aria-pressed={isRotating}>
           <RotateCw size={16} />
         </button>
         {hasAnims && (
