@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Check, Crosshair, Maximize, PenLine, Trash2, ZoomIn, ZoomOut } from "lucide-react";
+import { Check, Crosshair, Maximize2, PenLine, Trash2, ZoomIn, ZoomOut } from "lucide-react";
 import {
   containerToImage,
   contentFit,
@@ -43,10 +43,10 @@ interface InteractiveZoomImageProps {
 const NO_MARKUP = {
   shapes: [],
   style: { tool: "pen", color: "#000000", size: 1, stamp: 1, fill: false },
-  setSelectedId: () => {},
-  preview: () => {},
-  finish: () => {},
-  add: () => {},
+  setSelectedId: () => { },
+  preview: () => { },
+  finish: () => { },
+  add: () => { },
   nextBadge: () => 1,
 } as unknown as ImageMarkupState;
 
@@ -585,8 +585,7 @@ export function InteractiveZoomImage({
     <div
       ref={containerRef}
       tabIndex={0}
-      className={`relative w-full h-full overflow-hidden select-none flex items-center justify-center outline-none touch-none focus-visible:ring-2 focus-visible:ring-blue-500/40 ${containerClassName} ${
-        drawing
+      className={`relative w-full h-full overflow-hidden select-none flex items-center justify-center outline-none touch-none focus-visible:ring-2 focus-visible:ring-blue-500/40 ${containerClassName} ${drawing
           ? markup?.style.tool === "select"
             ? "cursor-default"
             : isPenOrHighlighter
@@ -597,7 +596,7 @@ export function InteractiveZoomImage({
             : isGesturing
               ? "cursor-grabbing"
               : "cursor-grab"
-      }`}
+        }`}
       style={containerStyle}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -787,9 +786,8 @@ export function InteractiveZoomImage({
                     ? "Coordinates in the image's own pixels"
                     : "Coordinates in on-screen pixels at the current zoom"
                 }
-                className={`h-6 px-2.5 rounded-full font-medium transition-colors ${
-                  coordMode === mode ? "bg-white text-slate-900" : "text-slate-300 hover:text-white"
-                }`}
+                className={`h-6 px-2.5 rounded-full font-medium transition-colors ${coordMode === mode ? "bg-white text-slate-900" : "text-slate-300 hover:text-white"
+                  }`}
               >
                 {label}
               </button>
@@ -838,7 +836,7 @@ export function InteractiveZoomImage({
         </button>
         <span className="w-px h-4 bg-white/20 mx-0.5" />
         <button type="button" onClick={fitView} className={barButton} title="Fit to view (0)">
-          <Maximize size={13} />
+          <Maximize2 size={13} />
         </button>
         {markup && onDrawModeChange && (
           <button

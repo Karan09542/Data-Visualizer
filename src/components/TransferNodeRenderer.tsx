@@ -105,16 +105,13 @@ import {
   RotateCw,
   Settings,
   Box,
-  Server,
   Star,
   Radio,
   RotateCcw,
   Database,
-  Sparkles,
   FolderInput,
   CheckSquare,
   Square,
-  Layers,
   HardDrive,
 } from "lucide-react";
 import { v4 as uuidv4 } from "uuid";
@@ -164,104 +161,103 @@ export const AddToCanvasIconButton: React.FC<{
   className = "",
   showFloatingToast = true,
 }) => {
-  const isSuccess = status === "success";
-  const isAdding = status === "adding";
+    const isSuccess = status === "success";
+    const isAdding = status === "adding";
 
-  const iconClasses = size === "sm" ? "w-3 h-3" : size === "lg" ? "w-4 h-4" : "w-3.5 h-3.5";
-  const buttonPadding = size === "sm" ? "p-1" : size === "lg" ? "p-3" : "p-1.5";
+    const iconClasses = size === "sm" ? "w-3 h-3" : size === "lg" ? "w-4 h-4" : "w-3.5 h-3.5";
+    const buttonPadding = size === "sm" ? "p-1" : size === "lg" ? "p-3" : "p-1.5";
 
-  return (
-    <div className="relative inline-flex items-center justify-center">
-      <motion.button
-        type="button"
-        whileHover={!isAdding && !isSuccess ? { scale: 1.15 } : undefined}
-        whileTap={!isAdding ? { scale: 0.82 } : undefined}
-        onClick={(e) => {
-          e.stopPropagation();
-          if (!isAdding) onClick(e);
-        }}
-        disabled={isAdding}
-        title={isSuccess ? "Added to Canvas!" : isAdding ? "Adding to Canvas..." : tooltip}
-        aria-label={isSuccess ? "Added to Canvas!" : tooltip}
-        className={`relative ${buttonPadding} rounded-full transition-all duration-200 flex items-center justify-center cursor-pointer select-none overflow-visible ${
-          isSuccess
-            ? "bg-emerald-500/25 text-emerald-400 ring-1 ring-emerald-500/50 shadow-sm shadow-emerald-500/30"
-            : isAdding
-            ? "bg-indigo-500/20 text-indigo-400 ring-1 ring-indigo-500/30 cursor-wait"
-            : isDark
-            ? "hover:bg-indigo-500/20 hover:text-indigo-300 text-slate-300"
-            : "hover:bg-indigo-50 hover:text-indigo-600 text-slate-600"
-        } ${className}`}
-      >
-        {/* Expanding pulse ripple on click success */}
+    return (
+      <div className="relative inline-flex items-center justify-center">
+        <motion.button
+          type="button"
+          whileHover={!isAdding && !isSuccess ? { scale: 1.15 } : undefined}
+          whileTap={!isAdding ? { scale: 0.82 } : undefined}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (!isAdding) onClick(e);
+          }}
+          disabled={isAdding}
+          title={isSuccess ? "Added to Canvas!" : isAdding ? "Adding to Canvas..." : tooltip}
+          aria-label={isSuccess ? "Added to Canvas!" : tooltip}
+          className={`relative ${buttonPadding} rounded-full transition-all duration-200 flex items-center justify-center cursor-pointer select-none overflow-visible ${isSuccess
+              ? "bg-emerald-500/25 text-emerald-400 ring-1 ring-emerald-500/50 shadow-sm shadow-emerald-500/30"
+              : isAdding
+                ? "bg-indigo-500/20 text-indigo-400 ring-1 ring-indigo-500/30 cursor-wait"
+                : isDark
+                  ? "hover:bg-indigo-500/20 hover:text-indigo-300 text-slate-300"
+                  : "hover:bg-indigo-50 hover:text-indigo-600 text-slate-600"
+            } ${className}`}
+        >
+          {/* Expanding pulse ripple on click success */}
+          <AnimatePresence>
+            {isSuccess && (
+              <motion.span
+                key="ripple"
+                initial={{ scale: 0.8, opacity: 0.9 }}
+                animate={{ scale: 2.3, opacity: 0 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.6, ease: "easeOut" }}
+                className="absolute inset-0 rounded-full bg-emerald-400/50 pointer-events-none"
+              />
+            )}
+          </AnimatePresence>
+
+          <AnimatePresence mode="wait">
+            {isSuccess ? (
+              <motion.div
+                key="check"
+                initial={{ scale: 0, rotate: -45 }}
+                animate={{ scale: 1, rotate: 0 }}
+                exit={{ scale: 0 }}
+                transition={{ type: "spring", stiffness: 500, damping: 25 }}
+                className="flex items-center justify-center"
+              >
+                <Check className={`${iconClasses} text-emerald-400 stroke-[2.5]`} />
+              </motion.div>
+            ) : isAdding ? (
+              <motion.div
+                key="loading"
+                initial={{ opacity: 0, rotate: 0 }}
+                animate={{ opacity: 1, rotate: 360 }}
+                exit={{ opacity: 0 }}
+                transition={{ repeat: Infinity, duration: 0.7, ease: "linear" }}
+                className="flex items-center justify-center"
+              >
+                <RefreshCw className={`${iconClasses} text-indigo-400 animate-spin`} />
+              </motion.div>
+            ) : (
+              <motion.div
+                key="plus"
+                initial={{ scale: 0.8 }}
+                animate={{ scale: 1 }}
+                exit={{ scale: 0.8 }}
+                className="flex items-center justify-center"
+              >
+                <PlusCircle className={`${iconClasses} stroke-[2]`} />
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </motion.button>
+
+        {/* Floating mini "Added!" tooltip pill right above button when clicked */}
         <AnimatePresence>
-          {isSuccess && (
-            <motion.span
-              key="ripple"
-              initial={{ scale: 0.8, opacity: 0.9 }}
-              animate={{ scale: 2.3, opacity: 0 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.6, ease: "easeOut" }}
-              className="absolute inset-0 rounded-full bg-emerald-400/50 pointer-events-none"
-            />
-          )}
-        </AnimatePresence>
-
-        <AnimatePresence mode="wait">
-          {isSuccess ? (
+          {isSuccess && showFloatingToast && (
             <motion.div
-              key="check"
-              initial={{ scale: 0, rotate: -45 }}
-              animate={{ scale: 1, rotate: 0 }}
-              exit={{ scale: 0 }}
-              transition={{ type: "spring", stiffness: 500, damping: 25 }}
-              className="flex items-center justify-center"
+              initial={{ opacity: 0, y: 4, scale: 0.7 }}
+              animate={{ opacity: 1, y: -26, scale: 1 }}
+              exit={{ opacity: 0, y: -30, scale: 0.7 }}
+              transition={{ type: "spring", stiffness: 450, damping: 22 }}
+              className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1 pointer-events-none z-50 whitespace-nowrap px-2 py-0.5 rounded-full bg-emerald-600 text-white font-bold text-[9px] tracking-wide shadow-lg shadow-emerald-950/50 flex items-center gap-1 border border-emerald-400/50"
             >
-              <Check className={`${iconClasses} text-emerald-400 stroke-[2.5]`} />
-            </motion.div>
-          ) : isAdding ? (
-            <motion.div
-              key="loading"
-              initial={{ opacity: 0, rotate: 0 }}
-              animate={{ opacity: 1, rotate: 360 }}
-              exit={{ opacity: 0 }}
-              transition={{ repeat: Infinity, duration: 0.7, ease: "linear" }}
-              className="flex items-center justify-center"
-            >
-              <RefreshCw className={`${iconClasses} text-indigo-400 animate-spin`} />
-            </motion.div>
-          ) : (
-            <motion.div
-              key="plus"
-              initial={{ scale: 0.8 }}
-              animate={{ scale: 1 }}
-              exit={{ scale: 0.8 }}
-              className="flex items-center justify-center"
-            >
-              <PlusCircle className={`${iconClasses} stroke-[2]`} />
+              <Check className="w-2.5 h-2.5 stroke-[3]" />
+              <span>Added!</span>
             </motion.div>
           )}
         </AnimatePresence>
-      </motion.button>
-
-      {/* Floating mini "Added!" tooltip pill right above button when clicked */}
-      <AnimatePresence>
-        {isSuccess && showFloatingToast && (
-          <motion.div
-            initial={{ opacity: 0, y: 4, scale: 0.7 }}
-            animate={{ opacity: 1, y: -26, scale: 1 }}
-            exit={{ opacity: 0, y: -30, scale: 0.7 }}
-            transition={{ type: "spring", stiffness: 450, damping: 22 }}
-            className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1 pointer-events-none z-50 whitespace-nowrap px-2 py-0.5 rounded-full bg-emerald-600 text-white font-bold text-[9px] tracking-wide shadow-lg shadow-emerald-950/50 flex items-center gap-1 border border-emerald-400/50"
-          >
-            <Check className="w-2.5 h-2.5 stroke-[3]" />
-            <span>Added!</span>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
-  );
-};
+      </div>
+    );
+  };
 
 const FilePreviewCard = React.memo(({ file, onRemove, onCopy, onAddToCanvas, copyStatusObj, addedStatusObj, readonly = false, layout = "composer", isDark = true }: { file: File | Attachment, onRemove?: () => void, onCopy?: () => void, onAddToCanvas?: () => void, copyStatusObj?: { id: string, status: string } | null, addedStatusObj?: { id: string, status: string } | null, readonly?: boolean, layout?: "composer" | "grid" | "list" | "single-grid", isDark?: boolean }) => {
   const isFileObj = file instanceof File;
@@ -662,9 +658,8 @@ const WorkspaceTransferModal: React.FC<WorkspaceTransferModalProps> = ({ isOpen,
       onClick={onClose}
     >
       <div
-        className={`w-full max-w-md rounded-2xl border p-5 shadow-2xl ${
-          isDark ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
-        }`}
+        className={`w-full max-w-md rounded-2xl border p-5 shadow-2xl ${isDark ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
+          }`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800 mb-4">
@@ -689,11 +684,10 @@ const WorkspaceTransferModal: React.FC<WorkspaceTransferModalProps> = ({ isOpen,
             <button
               type="button"
               onClick={() => setScope('active')}
-              className={`p-2.5 rounded-xl border text-left cursor-pointer transition-all ${
-                scope === 'active'
+              className={`p-2.5 rounded-xl border text-left cursor-pointer transition-all ${scope === 'active'
                   ? 'border-indigo-500 bg-indigo-500/10 text-indigo-400 font-bold'
                   : 'border-slate-200 dark:border-slate-800 text-slate-500 hover:border-slate-300'
-              }`}
+                }`}
             >
               <div className="text-xs font-bold">Current Doc</div>
               <div className="text-[9px] opacity-75 truncate">{activeDocumentName || 'Editor'}</div>
@@ -701,11 +695,10 @@ const WorkspaceTransferModal: React.FC<WorkspaceTransferModalProps> = ({ isOpen,
             <button
               type="button"
               onClick={() => setScope('workspace')}
-              className={`p-2.5 rounded-xl border text-left cursor-pointer transition-all ${
-                scope === 'workspace'
+              className={`p-2.5 rounded-xl border text-left cursor-pointer transition-all ${scope === 'workspace'
                   ? 'border-indigo-500 bg-indigo-500/10 text-indigo-400 font-bold'
                   : 'border-slate-200 dark:border-slate-800 text-slate-500 hover:border-slate-300'
-              }`}
+                }`}
             >
               <div className="text-xs font-bold">All Docs</div>
               <div className="text-[9px] opacity-75">{documents.length || 1} docs</div>
@@ -713,11 +706,10 @@ const WorkspaceTransferModal: React.FC<WorkspaceTransferModalProps> = ({ isOpen,
             <button
               type="button"
               onClick={() => setScope('custom')}
-              className={`p-2.5 rounded-xl border text-left cursor-pointer transition-all ${
-                scope === 'custom'
+              className={`p-2.5 rounded-xl border text-left cursor-pointer transition-all ${scope === 'custom'
                   ? 'border-indigo-500 bg-indigo-500/10 text-indigo-400 font-bold'
                   : 'border-slate-200 dark:border-slate-800 text-slate-500 hover:border-slate-300'
-              }`}
+                }`}
             >
               <div className="text-xs font-bold">Custom</div>
               <div className="text-[9px] opacity-75">{selectedIds.size} picked</div>
@@ -759,11 +751,10 @@ const WorkspaceTransferModal: React.FC<WorkspaceTransferModalProps> = ({ isOpen,
             <button
               type="button"
               onClick={() => setFormat('sqlite')}
-              className={`p-2.5 rounded-xl border text-left cursor-pointer transition-all ${
-                format === 'sqlite'
+              className={`p-2.5 rounded-xl border text-left cursor-pointer transition-all ${format === 'sqlite'
                   ? 'border-indigo-500 bg-indigo-500/10 text-indigo-400 font-bold'
                   : 'border-slate-200 dark:border-slate-800 text-slate-500 hover:border-slate-300'
-              }`}
+                }`}
             >
               <div className="text-xs font-bold flex items-center gap-1.5">
                 <Database className="w-3.5 h-3.5" />
@@ -774,11 +765,10 @@ const WorkspaceTransferModal: React.FC<WorkspaceTransferModalProps> = ({ isOpen,
             <button
               type="button"
               onClick={() => setFormat('sql')}
-              className={`p-2.5 rounded-xl border text-left cursor-pointer transition-all ${
-                format === 'sql'
+              className={`p-2.5 rounded-xl border text-left cursor-pointer transition-all ${format === 'sql'
                   ? 'border-indigo-500 bg-indigo-500/10 text-indigo-400 font-bold'
                   : 'border-slate-200 dark:border-slate-800 text-slate-500 hover:border-slate-300'
-              }`}
+                }`}
             >
               <div className="text-xs font-bold flex items-center gap-1.5">
                 <FileText className="w-3.5 h-3.5" />
@@ -886,7 +876,7 @@ export const TransferNodeRenderer: React.FC<{
     return () => {
       stopped = true;
       document.removeEventListener("visibilitychange", onVisible);
-      lock?.release?.().catch(() => {});
+      lock?.release?.().catch(() => { });
     };
   }, [anyTransferring]);
 
@@ -1561,7 +1551,7 @@ export const TransferNodeRenderer: React.FC<{
               return await new Promise<Blob>((resolve, reject) => {
                 const img = new Image();
                 img.onload = () => {
-                  try { URL.revokeObjectURL(img.src); } catch (_) {}
+                  try { URL.revokeObjectURL(img.src); } catch (_) { }
                   const canvas = document.createElement("canvas");
                   canvas.width = img.width;
                   canvas.height = img.height;
@@ -1574,7 +1564,7 @@ export const TransferNodeRenderer: React.FC<{
                   }, "image/png");
                 };
                 img.onerror = () => {
-                  try { URL.revokeObjectURL(img.src); } catch (_) {}
+                  try { URL.revokeObjectURL(img.src); } catch (_) { }
                   reject(new Error("Image load failed"));
                 };
                 img.src = URL.createObjectURL(blob!);
@@ -1610,7 +1600,7 @@ export const TransferNodeRenderer: React.FC<{
             const canvasBlob = await new Promise<Blob>((resolve, reject) => {
               const img = new Image();
               img.onload = () => {
-                try { URL.revokeObjectURL(img.src); } catch (_) {}
+                try { URL.revokeObjectURL(img.src); } catch (_) { }
                 const canvas = document.createElement("canvas");
                 canvas.width = img.width;
                 canvas.height = img.height;
@@ -1623,7 +1613,7 @@ export const TransferNodeRenderer: React.FC<{
                 }, "image/png");
               };
               img.onerror = () => {
-                try { URL.revokeObjectURL(img.src); } catch (_) {}
+                try { URL.revokeObjectURL(img.src); } catch (_) { }
                 reject(new Error("Image load failed"));
               };
               img.src = URL.createObjectURL(blob!);
@@ -2541,7 +2531,7 @@ export const TransferNodeRenderer: React.FC<{
     try {
       const st = inStream.stream;
       const r = typeof st.abort === "function" ? st.abort(keep) : st.close();
-      if (r && typeof r.catch === "function") r.catch(() => {});
+      if (r && typeof r.catch === "function") r.catch(() => { });
     } catch (e) { }
   };
 
@@ -2700,7 +2690,7 @@ export const TransferNodeRenderer: React.FC<{
 
                 const progress = Math.floor((received / stream.total) * 100);
                 updateStreamMessage(msgId, { streamProgress: progress });
-                
+
                 if (progress % 5 === 0 || progress === 100) {
                   setTransferProgress(progress);
                 }
@@ -3071,8 +3061,8 @@ export const TransferNodeRenderer: React.FC<{
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
 
-    signalingSocketRef.current.emit("webrtc-offer", { 
-      targetEmail, 
+    signalingSocketRef.current.emit("webrtc-offer", {
+      targetEmail,
       targetSocketId: targetSocketId || undefined,
       offer,
       senderProfile: {
@@ -3979,24 +3969,24 @@ export const TransferNodeRenderer: React.FC<{
                   : { tone: "wait", label: "Reconnecting…", hint: "Your chat is kept", more: "Connecting to the other device again" }
                 : { tone: "idle", label: away?.why === "bye" ? "Other device left" : "Connection lost", hint: "Your chat is kept", more: "Reconnect to carry on with this chat" }
               : connectionState === "connected" || connectionState === "messaging"
-              ? { tone: "ok", label: "Connected", hint: "Device to device", more: "Messages and files go straight to the other device, never through a server" }
-              : connectionState === "transferring"
-                ? { tone: "busy", label: "Sending files…", hint: "Keep this page open", more: "Keep this page open until the transfer finishes" }
-                : connectionState === "failed"
-                  ? { tone: "bad", label: "Couldn't connect", hint: "Check both are online", more: "Make sure both devices are online, then try again" }
-                  : connectionState === "pairing"
-                    ? pairingWorkflow === "signaling"
-                      ? isHosting
-                        ? { tone: "wait", label: "Waiting for an answer…", hint: "Accept it on the other device", more: "The request is shown on every device signed in to that account" }
-                        : { tone: "wait", label: "Connecting…", hint: "One moment", more: "Setting up a direct connection" }
-                      : isHosting
-                      ? offerQR
-                        ? { tone: "wait", label: "Waiting for device…", hint: "Scan the code there", more: "Scan or paste this code on the other device" }
-                        : { tone: "wait", label: "Preparing code…", hint: "One moment", more: "Creating a pairing code for the other device" }
-                      : answerQR
-                        ? { tone: "wait", label: "Almost connected…", hint: "Scan the code back", more: "Scan or paste this code on the first device to finish" }
-                        : { tone: "wait", label: "Reading code…", hint: "One moment", more: "Reading the other device's pairing code" }
-                    : { tone: "idle", label: "Not connected", hint: "Pair a device to start", more: "Pair with another device to send messages and files" };
+                ? { tone: "ok", label: "Connected", hint: "Device to device", more: "Messages and files go straight to the other device, never through a server" }
+                : connectionState === "transferring"
+                  ? { tone: "busy", label: "Sending files…", hint: "Keep this page open", more: "Keep this page open until the transfer finishes" }
+                  : connectionState === "failed"
+                    ? { tone: "bad", label: "Couldn't connect", hint: "Check both are online", more: "Make sure both devices are online, then try again" }
+                    : connectionState === "pairing"
+                      ? pairingWorkflow === "signaling"
+                        ? isHosting
+                          ? { tone: "wait", label: "Waiting for an answer…", hint: "Accept it on the other device", more: "The request is shown on every device signed in to that account" }
+                          : { tone: "wait", label: "Connecting…", hint: "One moment", more: "Setting up a direct connection" }
+                        : isHosting
+                          ? offerQR
+                            ? { tone: "wait", label: "Waiting for device…", hint: "Scan the code there", more: "Scan or paste this code on the other device" }
+                            : { tone: "wait", label: "Preparing code…", hint: "One moment", more: "Creating a pairing code for the other device" }
+                          : answerQR
+                            ? { tone: "wait", label: "Almost connected…", hint: "Scan the code back", more: "Scan or paste this code on the first device to finish" }
+                            : { tone: "wait", label: "Reading code…", hint: "One moment", more: "Reading the other device's pairing code" }
+                      : { tone: "idle", label: "Not connected", hint: "Pair a device to start", more: "Pair with another device to send messages and files" };
           const dot = {
             ok: "bg-emerald-500",
             busy: "bg-sky-500 animate-pulse",
@@ -5717,34 +5707,34 @@ export const TransferNodeRenderer: React.FC<{
                                                 );
                                               })() : (
                                                 <>
-                                              {visuals.length > 0 && (
-                                                  <div className={`grid gap-1 ${visuals.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
-                                                    {visuals.map((att, i) => (
-                                                      <div
-                                                        key={i}
-                                                        className={`cursor-pointer ${visuals.length === 1 ? 'w-full' : ''}`}
-                                                        onClick={() => setSelectedMedia({ ...att, sender: msg.sender, timestamp: msg.timestamp } as any)}
-                                                        onContextMenu={(e) => {
-                                                          e.preventDefault();
-                                                          e.stopPropagation();
-                                                          setShowContextMenu({ id: msg.id, x: e.clientX, y: e.clientY, attachment: { ...att, sender: msg.sender, timestamp: msg.timestamp } });
-                                                        }}
-                                                      >
-                                                        <FilePreviewCard
-                                                          file={att}
-                                                          isDark={isDark}
-                                                          readonly
-                                                          layout={visuals.length === 1 ? "single-grid" : "grid"}
-                                                          copyStatusObj={copyStatus}
-                                                          onCopy={() => handleMediaCopy({ ...att, sender: msg.sender, timestamp: msg.timestamp } as any)}
-                                                          addedStatusObj={addedStatus}
-                                                          onAddToCanvas={() => handleAddMessageToCanvas({ ...att, sender: msg.sender, timestamp: msg.timestamp })}
-                                                        />
-                                                        {renderStreamStateUI(att, msg.sender, att.fileName, att.fileSize || 0, true)}
-                                                      </div>
-                                                    ))}
-                                                  </div>
-                                                )}
+                                                  {visuals.length > 0 && (
+                                                    <div className={`grid gap-1 ${visuals.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                                                      {visuals.map((att, i) => (
+                                                        <div
+                                                          key={i}
+                                                          className={`cursor-pointer ${visuals.length === 1 ? 'w-full' : ''}`}
+                                                          onClick={() => setSelectedMedia({ ...att, sender: msg.sender, timestamp: msg.timestamp } as any)}
+                                                          onContextMenu={(e) => {
+                                                            e.preventDefault();
+                                                            e.stopPropagation();
+                                                            setShowContextMenu({ id: msg.id, x: e.clientX, y: e.clientY, attachment: { ...att, sender: msg.sender, timestamp: msg.timestamp } });
+                                                          }}
+                                                        >
+                                                          <FilePreviewCard
+                                                            file={att}
+                                                            isDark={isDark}
+                                                            readonly
+                                                            layout={visuals.length === 1 ? "single-grid" : "grid"}
+                                                            copyStatusObj={copyStatus}
+                                                            onCopy={() => handleMediaCopy({ ...att, sender: msg.sender, timestamp: msg.timestamp } as any)}
+                                                            addedStatusObj={addedStatus}
+                                                            onAddToCanvas={() => handleAddMessageToCanvas({ ...att, sender: msg.sender, timestamp: msg.timestamp })}
+                                                          />
+                                                          {renderStreamStateUI(att, msg.sender, att.fileName, att.fileSize || 0, true)}
+                                                        </div>
+                                                      ))}
+                                                    </div>
+                                                  )}
                                                   {allAtts.length > 1 && chatMedia === "album" && openAlbums.has(msg.id) && (
                                                     <button
                                                       type="button"
@@ -5878,7 +5868,7 @@ export const TransferNodeRenderer: React.FC<{
                                         {msg.fileType === "video" && (
                                           <div className="relative rounded-2xl overflow-hidden bg-black group/vid w-full min-w-[200px] sm:min-w-[280px]">
                                             {playingVideos.has(msg.id) ? (
-                                            <video
+                                              <video
                                                 key={msg.content}
                                                 src={msg.content}
                                                 controls
@@ -6017,23 +6007,21 @@ export const TransferNodeRenderer: React.FC<{
 
                                         {msg.fileName && /\.(sqlite|db|sqlite3|sql)$/i.test(msg.fileName) ? (
                                           <div
-                                            className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl border transition-all ${
-                                              msg.sender === "me"
+                                            className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl border transition-all ${msg.sender === "me"
                                                 ? "bg-white/10 border-white/15 hover:bg-white/15"
                                                 : isDark
-                                                ? "bg-indigo-950/30 border-indigo-500/20 hover:bg-indigo-950/40"
-                                                : "bg-indigo-50/70 border-indigo-200 hover:bg-indigo-100/70"
-                                            }`}
+                                                  ? "bg-indigo-950/30 border-indigo-500/20 hover:bg-indigo-950/40"
+                                                  : "bg-indigo-50/70 border-indigo-200 hover:bg-indigo-100/70"
+                                              }`}
                                           >
                                             <div className="flex items-center gap-3 min-w-0 flex-1">
                                               <div
-                                                className={`p-2.5 sm:p-3 rounded-xl shadow-sm shrink-0 ${
-                                                  msg.sender === "me"
+                                                className={`p-2.5 sm:p-3 rounded-xl shadow-sm shrink-0 ${msg.sender === "me"
                                                     ? "bg-white/20 text-white"
                                                     : isDark
-                                                    ? "bg-indigo-500/20 text-indigo-400"
-                                                    : "bg-indigo-100 text-indigo-700"
-                                                }`}
+                                                      ? "bg-indigo-500/20 text-indigo-400"
+                                                      : "bg-indigo-100 text-indigo-700"
+                                                  }`}
                                               >
                                                 <Database className="w-5 h-5 sm:w-6 sm:h-6" />
                                               </div>
@@ -6070,13 +6058,12 @@ export const TransferNodeRenderer: React.FC<{
                                                 href={msg.content}
                                                 download={msg.fileName}
                                                 onClick={(e) => e.stopPropagation()}
-                                                className={`p-2 rounded-xl transition-all ${
-                                                  msg.sender === "me"
+                                                className={`p-2 rounded-xl transition-all ${msg.sender === "me"
                                                     ? "hover:bg-white/20"
                                                     : isDark
-                                                    ? "hover:bg-white/5"
-                                                    : "hover:bg-slate-200"
-                                                }`}
+                                                      ? "hover:bg-white/5"
+                                                      : "hover:bg-slate-200"
+                                                  }`}
                                                 title="Download File"
                                               >
                                                 <Download className="w-4 h-4" />
@@ -6086,61 +6073,61 @@ export const TransferNodeRenderer: React.FC<{
                                         ) : (msg.fileType === "file" ||
                                           msg.fileType === "pdf" ||
                                           msg.fileType === "text_file") && (
+                                          <div
+                                            className={`flex items-center gap-3 p-3 rounded-2xl transition-all cursor-pointer ${msg.sender === "me"
+                                              ? "hover:bg-white/5"
+                                              : "hover:bg-black/5"
+                                              }`}
+                                            onClick={() =>
+                                              (msg.fileType === "pdf" ||
+                                                msg.fileType === "text_file") &&
+                                              setSelectedMedia(msg)
+                                            }
+                                          >
                                             <div
-                                              className={`flex items-center gap-3 p-3 rounded-2xl transition-all cursor-pointer ${msg.sender === "me"
-                                                ? "hover:bg-white/5"
-                                                : "hover:bg-black/5"
+                                              className={`p-3 rounded-xl ${msg.sender === "me"
+                                                ? "bg-white/20 text-white"
+                                                : isDark
+                                                  ? "bg-indigo-500/10 text-indigo-400"
+                                                  : "bg-indigo-50 text-indigo-600"
                                                 }`}
-                                              onClick={() =>
-                                                (msg.fileType === "pdf" ||
-                                                  msg.fileType === "text_file") &&
-                                                setSelectedMedia(msg)
-                                              }
                                             >
-                                              <div
-                                                className={`p-3 rounded-xl ${msg.sender === "me"
-                                                  ? "bg-white/20 text-white"
-                                                  : isDark
-                                                    ? "bg-indigo-500/10 text-indigo-400"
-                                                    : "bg-indigo-50 text-indigo-600"
-                                                  }`}
-                                              >
-                                                {msg.fileType === "pdf" ||
-                                                  msg.fileType === "text_file" ? (
-                                                  <FileText className="w-6 h-6" />
-                                                ) : (
-                                                  <FileIcon className="w-6 h-6" />
-                                                )}
-                                              </div>
-                                              <div className="flex flex-col min-w-0 flex-1">
-                                                <span className="text-[13px] font-semibold truncate leading-tight mb-0.5">
-                                                  {msg.fileName}
-                                                </span>
-                                                <div className="flex items-center gap-1.5 text-[11px] opacity-65">
-                                                  <span>
-                                                    {formatFileSize(
-                                                      msg.fileSize || 0,
-                                                    )}
-                                                  </span>
-                                                  <span className="w-1 h-1 rounded-full bg-current opacity-40" />
-                                                  <span>{msg.fileType}</span>
-                                                </div>
-                                              </div>
-                                              <a
-                                                href={msg.content}
-                                                download={msg.fileName}
-                                                onClick={(e) => e.stopPropagation()}
-                                                className={`p-2.5 rounded-xl transition-all ${msg.sender === "me"
-                                                  ? "hover:bg-white/20"
-                                                  : isDark
-                                                    ? "hover:bg-white/5"
-                                                    : "hover:bg-slate-200"
-                                                  }`}
-                                              >
-                                                <Download className="w-4 h-4" />
-                                              </a>
+                                              {msg.fileType === "pdf" ||
+                                                msg.fileType === "text_file" ? (
+                                                <FileText className="w-6 h-6" />
+                                              ) : (
+                                                <FileIcon className="w-6 h-6" />
+                                              )}
                                             </div>
-                                          )}
+                                            <div className="flex flex-col min-w-0 flex-1">
+                                              <span className="text-[13px] font-semibold truncate leading-tight mb-0.5">
+                                                {msg.fileName}
+                                              </span>
+                                              <div className="flex items-center gap-1.5 text-[11px] opacity-65">
+                                                <span>
+                                                  {formatFileSize(
+                                                    msg.fileSize || 0,
+                                                  )}
+                                                </span>
+                                                <span className="w-1 h-1 rounded-full bg-current opacity-40" />
+                                                <span>{msg.fileType}</span>
+                                              </div>
+                                            </div>
+                                            <a
+                                              href={msg.content}
+                                              download={msg.fileName}
+                                              onClick={(e) => e.stopPropagation()}
+                                              className={`p-2.5 rounded-xl transition-all ${msg.sender === "me"
+                                                ? "hover:bg-white/20"
+                                                : isDark
+                                                  ? "hover:bg-white/5"
+                                                  : "hover:bg-slate-200"
+                                                }`}
+                                            >
+                                              <Download className="w-4 h-4" />
+                                            </a>
+                                          </div>
+                                        )}
                                       </div>
                                     )}
                                   </>
@@ -6443,90 +6430,90 @@ export const TransferNodeRenderer: React.FC<{
                               : "bg-slate-50 border-slate-200 focus-within:border-indigo-400 focus-within:bg-white"
                               }`}
                           >
-                              <label
-                                className={`h-9 w-9 rounded-xl cursor-pointer transition-colors flex shrink-0 items-center justify-center ${isDark ? "text-slate-400 hover:text-white hover:bg-white/[0.08]" : "text-slate-500 hover:text-slate-900 hover:bg-slate-200/70"}`}
-                                title="Attach files"
-                              >
-                                <Plus className="w-[18px] h-[18px]" />
-                                <input
-                                  type="file"
-                                  className="hidden"
-                                  multiple
-                                  onChange={(e) => {
-                                    const files = Array.from(e.target.files || []);
-                                    if (files.length > 0) {
-                                      setPendingFiles(prev => [...prev, ...files]);
-                                    }
-                                    // clear the input so the same file can be selected again
-                                    e.target.value = '';
-                                  }}
-                                />
-                              </label>
-
-                              <button
-                                type="button"
-                                onClick={() => setShowWorkspaceSendModal(true)}
-                                title="Send workspace documents"
-                                className={`h-9 w-9 rounded-xl cursor-pointer transition-colors flex shrink-0 items-center justify-center ${isDark ? "text-slate-400 hover:text-white hover:bg-white/[0.08]" : "text-slate-500 hover:text-slate-900 hover:bg-slate-200/70"}`}
-                              >
-                                <Database className="w-4 h-4" />
-                              </button>
-                              <textarea
-                                rows={Math.min(chatInput.split("\n").length, 5) || 1}
-                                value={chatInput}
-                                onChange={(e) => setChatInput(e.target.value)}
-                                onPaste={(e) => {
-                                  const items = Array.from(e.clipboardData.items);
-                                  const files = items
-                                    .filter(item => item.kind === 'file')
-                                    .map(item => item.getAsFile())
-                                    .filter((f): f is File => f !== null);
-
+                            <label
+                              className={`h-9 w-9 rounded-xl cursor-pointer transition-colors flex shrink-0 items-center justify-center ${isDark ? "text-slate-400 hover:text-white hover:bg-white/[0.08]" : "text-slate-500 hover:text-slate-900 hover:bg-slate-200/70"}`}
+                              title="Attach files"
+                            >
+                              <Plus className="w-[18px] h-[18px]" />
+                              <input
+                                type="file"
+                                className="hidden"
+                                multiple
+                                onChange={(e) => {
+                                  const files = Array.from(e.target.files || []);
                                   if (files.length > 0) {
                                     setPendingFiles(prev => [...prev, ...files]);
                                   }
+                                  // clear the input so the same file can be selected again
+                                  e.target.value = '';
                                 }}
-                                onKeyDown={(e) => {
-                                  e.stopPropagation();
-                                  if (e.key === "Enter" && !e.shiftKey) {
-                                    e.preventDefault();
-                                    sendMessage();
-                                  }
-                                  if (e.key === "Escape") {
-                                    setChatInput("");
-                                    setEditingMessage(null);
-                                    setReplyingTo(null);
-                                  }
-                                }}
-                                onKeyUp={(e) => e.stopPropagation()}
-                                onFocus={() => setChatInputFocused(true)}
-                                onBlur={() => setChatInputFocused(false)}
-                                placeholder="Type a message..."
-                                className="flex-1 bg-transparent px-1.5 py-2 text-[13px] focus:outline-none placeholder:text-slate-500 min-w-0 resize-none max-h-32 overflow-y-auto leading-snug [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]"
                               />
-                              {!chatInputFocused && chatInput.length > 0 && (
-                                <button
-                                  onClick={() => {
-                                    setChatInput("");
-                                    setEditingMessage(null);
-                                    setReplyingTo(null);
-                                  }}
-                                  className="w-9 h-9 shrink-0 text-slate-400 hover:text-slate-600 sm:hidden flex items-center justify-center transition-colors"
-                                  aria-label="Clear"
-                                >
-                                  <X className="w-4 h-4" />
-                                </button>
-                              )}
+                            </label>
+
+                            <button
+                              type="button"
+                              onClick={() => setShowWorkspaceSendModal(true)}
+                              title="Send workspace documents"
+                              className={`h-9 w-9 rounded-xl cursor-pointer transition-colors flex shrink-0 items-center justify-center ${isDark ? "text-slate-400 hover:text-white hover:bg-white/[0.08]" : "text-slate-500 hover:text-slate-900 hover:bg-slate-200/70"}`}
+                            >
+                              <Database className="w-4 h-4" />
+                            </button>
+                            <textarea
+                              rows={Math.min(chatInput.split("\n").length, 5) || 1}
+                              value={chatInput}
+                              onChange={(e) => setChatInput(e.target.value)}
+                              onPaste={(e) => {
+                                const items = Array.from(e.clipboardData.items);
+                                const files = items
+                                  .filter(item => item.kind === 'file')
+                                  .map(item => item.getAsFile())
+                                  .filter((f): f is File => f !== null);
+
+                                if (files.length > 0) {
+                                  setPendingFiles(prev => [...prev, ...files]);
+                                }
+                              }}
+                              onKeyDown={(e) => {
+                                e.stopPropagation();
+                                if (e.key === "Enter" && !e.shiftKey) {
+                                  e.preventDefault();
+                                  sendMessage();
+                                }
+                                if (e.key === "Escape") {
+                                  setChatInput("");
+                                  setEditingMessage(null);
+                                  setReplyingTo(null);
+                                }
+                              }}
+                              onKeyUp={(e) => e.stopPropagation()}
+                              onFocus={() => setChatInputFocused(true)}
+                              onBlur={() => setChatInputFocused(false)}
+                              placeholder="Type a message..."
+                              className="flex-1 bg-transparent px-1.5 py-2 text-[13px] focus:outline-none placeholder:text-slate-500 min-w-0 resize-none max-h-32 overflow-y-auto leading-snug [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]"
+                            />
+                            {!chatInputFocused && chatInput.length > 0 && (
                               <button
-                                onMouseDown={(e) => e.preventDefault()}
-                                onClick={sendMessage}
-                                disabled={(!chatInput.trim() && pendingFiles.length === 0) || connectionState === "away"}
-                                className="w-9 h-9 shrink-0 bg-indigo-600 disabled:bg-transparent disabled:text-slate-500 text-white rounded-xl hover:bg-indigo-500 transition-colors flex items-center justify-center cursor-pointer"
-                                title="Send"
-                                aria-label="Send"
+                                onClick={() => {
+                                  setChatInput("");
+                                  setEditingMessage(null);
+                                  setReplyingTo(null);
+                                }}
+                                className="w-9 h-9 shrink-0 text-slate-400 hover:text-slate-600 sm:hidden flex items-center justify-center transition-colors"
+                                aria-label="Clear"
                               >
-                                <Send className="w-4 h-4 ml-0.5" />
+                                <X className="w-4 h-4" />
                               </button>
+                            )}
+                            <button
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={sendMessage}
+                              disabled={(!chatInput.trim() && pendingFiles.length === 0) || connectionState === "away"}
+                              className="w-9 h-9 shrink-0 bg-indigo-600 disabled:bg-transparent disabled:text-slate-500 text-white rounded-xl hover:bg-indigo-500 transition-colors flex items-center justify-center cursor-pointer"
+                              title="Send"
+                              aria-label="Send"
+                            >
+                              <Send className="w-4 h-4 ml-0.5" />
+                            </button>
                           </div>
                         </div>
                       </motion.div>
@@ -6590,13 +6577,12 @@ export const TransferNodeRenderer: React.FC<{
                                       e.stopPropagation();
                                       handleAddMessageToCanvas(m);
                                     }}
-                                    className={`px-2.5 py-1 rounded-full text-white text-[9px] font-bold flex items-center gap-1.5 shadow-md transition-all active:scale-95 cursor-pointer ${
-                                      addedStatus?.id === m.id && addedStatus.status === "success"
+                                    className={`px-2.5 py-1 rounded-full text-white text-[9px] font-bold flex items-center gap-1.5 shadow-md transition-all active:scale-95 cursor-pointer ${addedStatus?.id === m.id && addedStatus.status === "success"
                                         ? "bg-emerald-600 ring-2 ring-emerald-400/50"
                                         : addedStatus?.id === m.id && addedStatus.status === "adding"
-                                        ? "bg-indigo-500/80 cursor-wait"
-                                        : "bg-indigo-600 hover:bg-indigo-700"
-                                    }`}
+                                          ? "bg-indigo-500/80 cursor-wait"
+                                          : "bg-indigo-600 hover:bg-indigo-700"
+                                      }`}
                                     title={addedStatus?.id === m.id && addedStatus.status === "success" ? "Added to Canvas!" : "Add to Canvas as Node"}
                                   >
                                     {addedStatus?.id === m.id && addedStatus.status === "success" ? (
@@ -6675,8 +6661,8 @@ export const TransferNodeRenderer: React.FC<{
                                   {addedStatus?.id === targetMsg.id && addedStatus?.status === "success"
                                     ? "Added to Canvas!"
                                     : addedStatus?.id === targetMsg.id && addedStatus?.status === "adding"
-                                    ? "Adding to Canvas..."
-                                    : "Add to Canvas as Node"}
+                                      ? "Adding to Canvas..."
+                                      : "Add to Canvas as Node"}
                                 </button>
                                 <button
                                   onClick={() => {
@@ -6858,7 +6844,7 @@ export const TransferNodeRenderer: React.FC<{
                         className={`p-3 backdrop-blur-md ${addedStatus?.id === item.id && addedStatus.status === 'success' ? 'bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30' : isDark ? 'bg-white/10 hover:bg-white/20 text-white' : 'bg-slate-200/60 hover:bg-slate-300 text-slate-800'}`}
                       />
                       <button
-                          onClick={(e) => {
+                        onClick={(e) => {
                           e.stopPropagation();
                           handleMediaCopy(item);
                         }}
