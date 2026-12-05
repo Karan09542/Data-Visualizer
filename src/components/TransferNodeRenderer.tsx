@@ -28,9 +28,17 @@ const makeCRCTable = () => {
 
 const crcTable = makeCRCTable();
 
+const STREAM_CHUNK_SIZE = 64 * 1024; // 64 KB per SCTP message
+const STREAM_READ_BATCH = 1024 * 1024; // 1 MB per File.slice().arrayBuffer() read
+const STREAM_MAX_BUFFER = 4 * 1024 * 1024; // 4 MB high-water mark
+const STREAM_LOW_THRESHOLD = 1 * 1024 * 1024; // 1 MB low-water mark
+const UI_PROGRESS_INTERVAL_MS = 150;
+const sharedTextEncoder = new TextEncoder();
+const sharedTextDecoder = new TextDecoder();
+
 const crc32 = (buffer: ArrayBuffer | Uint8Array, crc = 0) => {
   let c = crc ^ -1;
-  const u8 = new Uint8Array(buffer);
+  const u8 = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
   for (let i = 0; i < u8.length; i++) {
     c = (c >>> 8) ^ crcTable[(c ^ u8[i]) & 0xFF];
   }
@@ -1136,6 +1144,10 @@ export const TransferNodeRenderer: React.FC<{
     checksum: number; // simple CRC or similar
     /** The message id, encoded once: it heads every chunk. */
     idBytes?: Uint8Array;
+    scratchBuf?: Uint8Array<ArrayBuffer>;
+    startTime?: number;
+    lastUiUpdate?: number;
+    lastProgress?: number;
   }>>({});
 
   const incomingStreamsRef = useRef<Record<string, {
@@ -1145,6 +1157,8 @@ export const TransferNodeRenderer: React.FC<{
     total: number;
     checksum: number;
     writeQueue?: Promise<void>;
+    lastUiUpdate?: number;
+    lastProgress?: number;
   }>>({});
 
   const streamRef = useRef<MediaStream | null>(null);
@@ -2001,66 +2015,125 @@ export const TransferNodeRenderer: React.FC<{
     [scanMode],
   );
 
-  const CHUNK_SIZE = 16384;
+  const CHUNK_SIZE = STREAM_CHUNK_SIZE;
 
   const processNextChunk = async (msgId: string) => {
     const stream = outgoingStreamsRef.current[msgId];
     if (!stream || stream.paused || stream.canceled || stream.isProcessing || !dcRef.current || dcRef.current.readyState !== "open") return;
 
-    if (stream.offset >= stream.file.size) {
-      // Done
+    const finishStream = () => {
+      if (!dcRef.current || dcRef.current.readyState !== "open") return;
       dcRef.current.send(JSON.stringify({ type: "stream_end", msgId, checksum: stream.checksum }));
-      updateStreamMessage(msgId, { status: "sent", streamState: "completed", type: "file" as any });
+      updateStreamMessage(msgId, { status: "sent", streamState: "completed", streamProgress: 100, type: "file" as any });
       delete outgoingStreamsRef.current[msgId];
       if (Object.keys(outgoingStreamsRef.current).length === 0) {
         setTransferProgress(0);
       }
+    };
+
+    if (stream.offset >= stream.file.size) {
+      finishStream();
       return;
     }
 
     stream.isProcessing = true;
+    stream.startTime ??= performance.now();
 
-    // Process chunk
+    const idBytes = (stream.idBytes ??= sharedTextEncoder.encode(msgId));
+    const scratch: Uint8Array<ArrayBuffer> = (stream.scratchBuf ??= (() => {
+      const buf = new Uint8Array(new ArrayBuffer(36 + STREAM_CHUNK_SIZE));
+      buf.set(idBytes, 0);
+      return buf;
+    })());
+
     try {
-      const CHUNK_SIZE = 65536; // 64KB
-      const slice = stream.file.slice(stream.offset, stream.offset + CHUNK_SIZE);
-      const arrayBuffer = await slice.arrayBuffer();
+      while (
+        !stream.paused &&
+        !stream.canceled &&
+        dcRef.current &&
+        dcRef.current.readyState === "open" &&
+        stream.offset < stream.file.size &&
+        dcRef.current.bufferedAmount < STREAM_MAX_BUFFER
+      ) {
+        const batchSlice = stream.file.slice(stream.offset, stream.offset + STREAM_READ_BATCH);
+        const arrayBuffer = await batchSlice.arrayBuffer();
+        if (stream.paused || stream.canceled || !dcRef.current || dcRef.current.readyState !== "open") break;
 
-      const idBytes = (stream.idBytes ??= new TextEncoder().encode(msgId));
-      const chunkBuffer = new Uint8Array(arrayBuffer);
-      const out = new Uint8Array(36 + chunkBuffer.length); // msgId is UUID, 36 bytes
-      out.set(idBytes, 0);
-      out.set(chunkBuffer, 36);
+        const batchBytes = new Uint8Array(arrayBuffer);
+        let pos = 0;
+        while (
+          pos < batchBytes.length &&
+          !stream.paused &&
+          !stream.canceled &&
+          dcRef.current.readyState === "open" &&
+          dcRef.current.bufferedAmount < STREAM_MAX_BUFFER
+        ) {
+          const end = Math.min(pos + STREAM_CHUNK_SIZE, batchBytes.length);
+          const chunkView = batchBytes.subarray(pos, end);
+          scratch.set(chunkView, 36);
+          dcRef.current.send(
+            chunkView.length === STREAM_CHUNK_SIZE
+              ? scratch
+              : scratch.subarray(0, 36 + chunkView.length)
+          );
+          stream.checksum = crc32(chunkView, stream.checksum);
+          stream.offset += chunkView.length;
+          pos = end;
+        }
 
-      dcRef.current.send(out);
-
-      stream.checksum = crc32(chunkBuffer, stream.checksum);
-      stream.offset += chunkBuffer.length;
-
-      const progress = Math.floor((stream.offset / stream.file.size) * 100);
-      updateStreamMessage(msgId, { streamProgress: progress });
-      if (progress % 5 === 0 || progress === 100) {
-        setTransferProgress(progress);
+        const now = performance.now();
+        if (now - (stream.lastUiUpdate ?? 0) >= UI_PROGRESS_INTERVAL_MS || stream.offset >= stream.file.size) {
+          stream.lastUiUpdate = now;
+          const progress = Math.floor((stream.offset / stream.file.size) * 100);
+          if (progress !== stream.lastProgress) {
+            stream.lastProgress = progress;
+            updateStreamMessage(msgId, { streamProgress: progress });
+            setTransferProgress(progress);
+          }
+          const elapsed = Math.max(0.001, (now - (stream.startTime ?? now)) / 1000);
+          setDiagnostics((prev) => ({
+            ...prev,
+            transferSpeed: stream.offset / elapsed,
+            bufferedAmount: dcRef.current?.bufferedAmount || 0,
+          }));
+        }
       }
 
+      if (
+        stream.offset >= stream.file.size &&
+        !stream.paused &&
+        !stream.canceled &&
+        dcRef.current?.readyState === "open"
+      ) {
+        finishStream();
+      }
     } catch (err) {
       console.error("Streaming error", err);
-      dcRef.current.send(JSON.stringify({ type: "stream_cancel", msgId }));
+      try {
+        dcRef.current?.send(JSON.stringify({ type: "stream_cancel", msgId }));
+      } catch { }
       updateStreamMessage(msgId, { status: "error", streamState: "canceled" });
       delete outgoingStreamsRef.current[msgId];
       if (Object.keys(outgoingStreamsRef.current).length === 0) {
         setTransferProgress(0);
       }
     } finally {
-      if (outgoingStreamsRef.current[msgId]) {
-        outgoingStreamsRef.current[msgId].isProcessing = false;
+      const current = outgoingStreamsRef.current[msgId];
+      if (current) {
+        current.isProcessing = false;
+        // If buffer already drained below threshold while awaiting arrayBuffer(), resume without waiting on a stale event
+        if (
+          !current.paused &&
+          !current.canceled &&
+          current.accepted &&
+          current.offset < current.file.size &&
+          dcRef.current &&
+          dcRef.current.readyState === "open" &&
+          dcRef.current.bufferedAmount <= STREAM_LOW_THRESHOLD
+        ) {
+          queueMicrotask(() => { void processNextChunk(msgId); });
+        }
       }
-    }
-
-    // Wait if bufferedAmount is too high
-    if (dcRef.current && dcRef.current.bufferedAmount < dcRef.current.bufferedAmountLowThreshold) {
-      // Can continue immediately
-      setTimeout(() => processNextChunk(msgId), 0);
     }
   };
 
@@ -2168,6 +2241,8 @@ export const TransferNodeRenderer: React.FC<{
     activeTransferIdRef.current = msgId;
     cancelTokensRef.current.add(msgId);
 
+    let lastLargeUiUpdate = 0;
+    let lastLargeProgress = -1;
     for (let i = 0; i < totalChunks; i++) {
       if (!cancelTokensRef.current.has(msgId)) {
         dcRef.current.send(JSON.stringify({ type: "chunk_cancel", msgId }));
@@ -2184,8 +2259,8 @@ export const TransferNodeRenderer: React.FC<{
 
       const chunk = payloadStr.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
 
-      while (dcRef.current.bufferedAmount > 1024 * 1024) {
-        await new Promise((r) => setTimeout(r, 50));
+      while (dcRef.current.bufferedAmount >= STREAM_MAX_BUFFER) {
+        await new Promise((r) => setTimeout(r, 15));
       }
 
       dcRef.current.send(
@@ -2197,19 +2272,27 @@ export const TransferNodeRenderer: React.FC<{
         }),
       );
 
-      const progress = Math.floor(((i + 1) / totalChunks) * 100);
-      setTransferProgress(progress);
-
-      if (type === "file" || type === "composite" || type === "text") {
-        setMessages((prev) =>
-          prev.map((m) => (m.id === msgId ? { ...m, chunksSent: i + 1 } : m)),
-        );
+      const now = performance.now();
+      if (now - lastLargeUiUpdate >= UI_PROGRESS_INTERVAL_MS || i === totalChunks - 1) {
+        lastLargeUiUpdate = now;
+        const progress = Math.floor(((i + 1) / totalChunks) * 100);
+        if (progress !== lastLargeProgress) {
+          lastLargeProgress = progress;
+          setTransferProgress(progress);
+        }
+        if (type === "file" || type === "composite" || type === "text") {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === msgId ? { ...m, chunksSent: i + 1 } : m)),
+          );
+        }
+        const elapsed = Math.max(0.001, (now - startTime) / 1000);
+        const speed = ((i + 1) * CHUNK_SIZE) / elapsed;
+        setDiagnostics((prev) => ({
+          ...prev,
+          transferSpeed: speed,
+          bufferedAmount: dcRef.current?.bufferedAmount || 0,
+        }));
       }
-
-      // Update diagnostics
-      const elapsed = (performance.now() - startTime) / 1000;
-      const speed = ((i + 1) * CHUNK_SIZE) / elapsed;
-      setDiagnostics((prev) => ({ ...prev, transferSpeed: speed }));
     }
 
     dcRef.current.send(JSON.stringify({ type: "chunk_end", msgId }));
@@ -2506,7 +2589,7 @@ export const TransferNodeRenderer: React.FC<{
   const memorySink = (msgId: string) => {
     const memoryBuffer: Uint8Array[] = [];
     return {
-      write: async (chunk: Uint8Array) => {
+      write: (chunk: Uint8Array) => {
         memoryBuffer.push(new Uint8Array(chunk));
       },
       abort: async () => {
@@ -2614,12 +2697,12 @@ export const TransferNodeRenderer: React.FC<{
   const handleDataChannel = (dc: RTCDataChannel) => {
     dcRef.current = dc;
     dc.binaryType = "arraybuffer";
-    dc.bufferedAmountLowThreshold = 65536; // 64KB
+    dc.bufferedAmountLowThreshold = STREAM_LOW_THRESHOLD;
 
     dc.onbufferedamountlow = () => {
       Object.entries(outgoingStreamsRef.current).forEach(([streamId, stream]) => {
         if (!stream.paused && !stream.canceled && stream.accepted) {
-          processNextChunk(streamId);
+          void processNextChunk(streamId);
         }
       });
     };
@@ -2674,7 +2757,7 @@ export const TransferNodeRenderer: React.FC<{
     dc.onmessage = async (e) => {
       if (e.data instanceof ArrayBuffer) {
         const data = new Uint8Array(e.data);
-        const msgId = new TextDecoder().decode(data.subarray(0, 36));
+        const msgId = sharedTextDecoder.decode(data.subarray(0, 36));
         const chunk = data.subarray(36);
 
         const stream = incomingStreamsRef.current[msgId];
@@ -2683,21 +2766,37 @@ export const TransferNodeRenderer: React.FC<{
           stream.received += chunk.length;
           stream.checksum = crc32(chunk, stream.checksum);
           const received = stream.received;
-          stream.writeQueue = (stream.writeQueue || Promise.resolve())
-            .then(async () => {
-              try {
-                await stream.stream.write(chunk);
 
-                const progress = Math.floor((received / stream.total) * 100);
+          const updateReceiverProgress = () => {
+            const now = performance.now();
+            if (now - (stream.lastUiUpdate ?? 0) >= UI_PROGRESS_INTERVAL_MS || received >= stream.total) {
+              stream.lastUiUpdate = now;
+              const progress = Math.floor((received / stream.total) * 100);
+              if (progress !== stream.lastProgress) {
+                stream.lastProgress = progress;
                 updateStreamMessage(msgId, { streamProgress: progress });
-
-                if (progress % 5 === 0 || progress === 100) {
-                  setTransferProgress(progress);
-                }
-              } catch (err) {
-                console.error("Failed to write chunk", err);
+                setTransferProgress(progress);
               }
-            });
+            }
+          };
+
+          try {
+            if (stream.writeQueue) {
+              stream.writeQueue = stream.writeQueue.then(async () => {
+                await stream.stream.write(chunk);
+                updateReceiverProgress();
+              });
+            } else {
+              const res = stream.stream.write(chunk);
+              if (res && typeof (res as Promise<any>).then === "function") {
+                stream.writeQueue = (res as Promise<void>).then(updateReceiverProgress);
+              } else {
+                updateReceiverProgress();
+              }
+            }
+          } catch (err) {
+            console.error("Failed to write chunk", err);
+          }
         }
         return;
       }
@@ -5477,7 +5576,6 @@ export const TransferNodeRenderer: React.FC<{
                             <motion.div
                               key={msg.id}
                               id={`msg-${msg.id}`}
-                              layout
                               initial={{ opacity: 0, scale: 0.95, y: 10 }}
                               animate={{ opacity: 1, scale: 1, y: 0 }}
                               className={`flex flex-col mb-3 ${msg.sender === "me" ? "items-end" : "items-start"}`}
