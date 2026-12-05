@@ -11,6 +11,7 @@ import LZString from "lz-string";
 import { TransformWrapper, TransformComponent } from "react-zoom-pan-pinch";
 import { InteractiveZoomImage } from "./InteractiveZoomImage";
 import MediaCarousel from "./MediaCarousel";
+import { ChatLinkPreviewCard } from "./ChatLinkPreviewCard";
 
 const makeCRCTable = () => {
   let c;
@@ -3653,10 +3654,15 @@ export const TransferNodeRenderer: React.FC<{
     </div>
   );
 
-  const renderContentWithLinks = (text: string) => {
+  const renderContentWithLinks = (text: string, isSolidOutgoing = false) => {
     if (!text) return null;
     const urlRegex = /(https?:\/\/[^\s]+)/g;
     const parts = text.split(urlRegex);
+    const linkClass = isSolidOutgoing
+      ? 'text-white/95 decoration-white/60 hover:text-white'
+      : isDark
+        ? 'text-indigo-400 hover:text-indigo-300'
+        : 'text-indigo-600 hover:text-indigo-500';
 
     return parts.map((part, i) => {
       if (part.match(urlRegex)) {
@@ -3667,7 +3673,7 @@ export const TransferNodeRenderer: React.FC<{
             target="_blank"
             rel="noopener noreferrer nofollow"
             referrerPolicy="no-referrer"
-            className={`${isDark ? 'text-indigo-400 hover:text-indigo-300' : 'text-indigo-600 hover:text-indigo-500'} underline underline-offset-2 break-all cursor-pointer pointer-events-auto select-text`}
+            className={`${linkClass} underline underline-offset-2 break-all cursor-pointer pointer-events-auto select-text`}
             onClick={(e) => e.stopPropagation()}
           >
             {part}
@@ -5595,8 +5601,15 @@ export const TransferNodeRenderer: React.FC<{
                                       </button>
                                     )}
                                     {msg.type === "text" && (
-                                      <div className="px-3 py-2 text-[13px] leading-snug select-text whitespace-pre-wrap break-words">
-                                        {renderContentWithLinks(msg.content)}
+                                      <div className="flex flex-col">
+                                        <ChatLinkPreviewCard
+                                          text={msg.content}
+                                          isSolidOutgoing={msg.sender === "me"}
+                                          isDark={isDark}
+                                        />
+                                        <div className="px-3 py-2 text-[13px] leading-snug select-text whitespace-pre-wrap break-words">
+                                          {renderContentWithLinks(msg.content, msg.sender === "me")}
+                                        </div>
                                       </div>
                                     )}
                                     {msg.type === "composite" && (
@@ -5781,8 +5794,15 @@ export const TransferNodeRenderer: React.FC<{
                                           );
                                         })()}
                                         {msg.content && (
-                                          <div className="px-3 py-1.5 text-[13px] leading-snug mt-0.5 select-text whitespace-pre-wrap break-words">
-                                            {renderContentWithLinks(msg.content)}
+                                          <div className="flex flex-col mt-0.5">
+                                            <ChatLinkPreviewCard
+                                              text={msg.content}
+                                              isSolidOutgoing={false}
+                                              isDark={isDark}
+                                            />
+                                            <div className="px-3 py-1.5 text-[13px] leading-snug select-text whitespace-pre-wrap break-words">
+                                              {renderContentWithLinks(msg.content)}
+                                            </div>
                                           </div>
                                         )}
                                         {msg.attachments?.some(att => att.streamState === "offered" && msg.sender === "remote") && (
