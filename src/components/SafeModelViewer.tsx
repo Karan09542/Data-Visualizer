@@ -6,6 +6,7 @@ import {
   Box,
   Grid3X3,
   Camera,
+  Copy,
   RefreshCcw,
   Info,
   SlidersHorizontal,
@@ -49,6 +50,8 @@ interface ViewerSettings {
   meshDetail: number;
   /** Drop preview quality while dragging/touching and restore full quality on release. */
   adaptiveQuality: boolean;
+  /** Whether adaptiveQuality automatically enables for high-triangle models or was set manually. */
+  adaptiveQualityMode: "auto" | "manual";
 }
 
 interface ModelStats {
@@ -72,6 +75,7 @@ interface CachedMeshEntry {
 
 const SETTINGS_KEY = "safe-model-viewer-settings";
 const SETTINGS_EVENT = "safe-model-viewer-settings-changed";
+const HIGH_TRIANGLE_THRESHOLD = 100_000;
 const DEFAULTS: ViewerSettings = {
   bgPreset: "transparent",
   bgColor: "#1e293b",
@@ -85,6 +89,7 @@ const DEFAULTS: ViewerSettings = {
   spinSpeed: 30,
   meshDetail: 100,
   adaptiveQuality: false,
+  adaptiveQualityMode: "auto",
 };
 
 const MESH_PRESETS = [
@@ -109,6 +114,7 @@ const loadSettings = (fallbackAutoRotate = DEFAULTS.autoRotate): ViewerSettings 
       autoRotate: typeof parsed.autoRotate === "boolean" ? parsed.autoRotate : fallbackAutoRotate,
       meshDetail,
       adaptiveQuality: typeof parsed.adaptiveQuality === "boolean" ? parsed.adaptiveQuality : DEFAULTS.adaptiveQuality,
+      adaptiveQualityMode: parsed.adaptiveQualityMode === "manual" ? "manual" : "auto",
     };
   } catch {
     return { ...DEFAULTS, autoRotate: fallbackAutoRotate };
@@ -299,15 +305,27 @@ export function SafeModelViewer({
   const [animPlaying, setAnimPlaying] = useState(true);
   const [animName, setAnimName] = useState<string>("");
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [shot, setShot] = useState(false);
+  const [toastMsg, setToastMsg] = useState<{ text: string; ok: boolean } | null>(null);
+  const [copiedPng, setCopiedPng] = useState(false);
   const [modelRevision, setModelRevision] = useState(0);
   const [meshOptimizing, setMeshOptimizing] = useState(false);
   const [interactingLowQ, setInteractingLowQ] = useState(false);
 
+  const toastTimerRef = useRef<number | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
   const meshCacheRef = useRef<CachedMeshEntry[]>([]);
   const isInteractingRef = useRef(false);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+
+  const showToast = useCallback((text: string, ok = true) => {
+    setToastMsg({ text, ok });
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      toastTimerRef.current = null;
+      setToastMsg(null);
+    }, 1500);
+  }, []);
 
   const update = useCallback((patch: Partial<ViewerSettings>) => setSettings((s) => ({ ...s, ...patch })), []);
 
@@ -394,6 +412,8 @@ export function SafeModelViewer({
     return () => {
       disposeCachedGeometries(meshCacheRef.current);
       meshCacheRef.current = [];
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
     };
   }, []);
 
@@ -446,6 +466,12 @@ export function SafeModelViewer({
           setAnimName((n) => (n && s.animations.includes(n) ? n : s.animations[0]));
           setAnimPlaying(true);
         }
+        if (settingsRef.current.adaptiveQualityMode === "auto") {
+          const shouldEnable = s.triangles >= HIGH_TRIANGLE_THRESHOLD;
+          if (settingsRef.current.adaptiveQuality !== shouldEnable) {
+            update({ adaptiveQuality: shouldEnable });
+          }
+        }
       }
     };
     const onError = (e: any) => {
@@ -461,7 +487,7 @@ export function SafeModelViewer({
       mv.removeEventListener("load", onLoad);
       mv.removeEventListener("error", onError);
     };
-  }, [mv, showControls]);
+  }, [mv, showControls, update]);
 
   // Dynamic mesh reduction & interaction proxy generation (only runs when enabled).
   useEffect(() => {
@@ -772,12 +798,38 @@ export function SafeModelViewer({
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 2000);
-      setShot(true);
-      setTimeout(() => setShot(false), 1400);
+      showToast("Screenshot saved");
     } catch (err) {
       console.error("Screenshot failed", err);
     }
-  }, [mv, alt]);
+  }, [mv, alt, showToast]);
+
+  const copyPng = useCallback(async () => {
+    if (!mv) return;
+    if (typeof navigator === "undefined" || !navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
+      showToast("Clipboard copy not supported here", false);
+      return;
+    }
+    try {
+      const makeBlob = () => mv.toBlob({ idealAspect: true, mimeType: "image/png" }) as Promise<Blob>;
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": makeBlob() })]);
+      } catch {
+        const blob = await makeBlob();
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      }
+      setCopiedPng(true);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedPng(false);
+      }, 1500);
+      showToast("Copied PNG to clipboard");
+    } catch (err) {
+      console.error("Copy PNG failed", err);
+      showToast("Couldn't copy PNG to clipboard", false);
+    }
+  }, [mv, showToast]);
 
   // Shortcuts only while the viewer has focus: typing elsewhere is never caught.
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -938,10 +990,11 @@ export function SafeModelViewer({
         </div>
       )}
 
-      {/* Screenshot saved */}
-      {shot && (
-        <div className="absolute top-4 left-1/2 -translate-x-1/2 z-50 h-8 px-3 rounded-full bg-slate-900/90 border border-white/10 text-xs text-slate-100 inline-flex items-center gap-1.5 shadow-xl">
-          <Check size={14} className="text-emerald-400" /> Screenshot saved
+      {/* Action toast */}
+      {toastMsg && (
+        <div className="absolute top-4 left-1/2 -translate-x-1/2 z-50 h-8 px-3 rounded-full bg-slate-900/90 border border-white/10 text-xs text-slate-100 inline-flex items-center gap-1.5 shadow-xl pointer-events-none">
+          {toastMsg.ok ? <Check size={14} className="text-emerald-400" /> : <AlertTriangle size={14} className="text-amber-400" />}
+          <span>{toastMsg.text}</span>
         </div>
       )}
 
@@ -1073,11 +1126,15 @@ export function SafeModelViewer({
                   {toggleRow(
                     "Low quality on move",
                     settings.adaptiveQuality,
-                    () => update({ adaptiveQuality: !settings.adaptiveQuality }),
-                    "Auto"
+                    () => update({ adaptiveQuality: !settings.adaptiveQuality, adaptiveQualityMode: "manual" }),
+                    settings.adaptiveQualityMode === "auto"
+                      ? origStats && origStats.triangles >= HIGH_TRIANGLE_THRESHOLD
+                        ? `Auto · ${fmt(origStats.triangles)} tris`
+                        : "Auto"
+                      : "Manual"
                   )}
                   <p className="text-[10px] text-slate-500 leading-snug">
-                    Uses a fast low-detail preview while dragging or touching, then restores full quality on release.
+                    Auto-enables for 100K+ triangle models. Shows a fast preview while dragging or touching, then restores full quality on release.
                   </p>
                 </div>
               </div>
@@ -1100,7 +1157,12 @@ export function SafeModelViewer({
               )}
 
               <button
-                onClick={() => setSettings(DEFAULTS)}
+                onClick={() =>
+                  setSettings({
+                    ...DEFAULTS,
+                    adaptiveQuality: !!(origStats && origStats.triangles >= HIGH_TRIANGLE_THRESHOLD),
+                  })
+                }
                 className="w-full h-8 rounded-lg text-[11px] font-semibold text-slate-300 bg-white/[0.06] hover:bg-white/[0.1]"
               >
                 Reset to defaults
@@ -1203,6 +1265,9 @@ export function SafeModelViewer({
         {sep}
         <button onClick={screenshot} disabled={!modelLoaded} className={btn()} title="Save screenshot (PNG)" aria-label="Save screenshot">
           <Camera size={16} />
+        </button>
+        <button onClick={copyPng} disabled={!modelLoaded} className={btn()} title="Copy current frame as PNG" aria-label="Copy PNG">
+          {copiedPng ? <Check size={16} className="text-emerald-400" /> : <Copy size={16} />}
         </button>
         {canFullscreen && (
           <button onClick={toggleFullscreen} className={btn()} title={isFullscreen ? "Exit full screen (F)" : "Full screen (F)"} aria-label={isFullscreen ? "Exit full screen" : "Full screen"}>
